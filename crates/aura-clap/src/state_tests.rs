@@ -1,6 +1,6 @@
 use super::*;
 use std::io::{Cursor, Read};
-use std::sync::atomic::AtomicU8;
+use std::sync::atomic::{AtomicBool, AtomicU8};
 
 #[derive(Default)]
 struct TestParams(AtomicU8);
@@ -206,4 +206,255 @@ fn factory_blob_load_uses_custom_preset_codec() {
         assert_eq!(params.0.load(Ordering::Relaxed), 42);
         assert_eq!(rescans.load(Ordering::Relaxed), 1);
     });
+}
+
+static LIFE_DEACTIVATED: AtomicBool = AtomicBool::new(false);
+
+struct LifeState {
+    count: u8,
+    loaded: bool,
+    started: u8,
+    stopped: u8,
+}
+
+struct LifePlugin;
+impl PluginLogic for LifePlugin {
+    type Params = TestParams;
+    type DspState = LifeState;
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo::new("Life", "Test", "0.1.0", "state")
+    }
+    fn init(_: &TestParams, _: f64) -> LifeState {
+        LifeState {
+            count: 0,
+            loaded: false,
+            started: 0,
+            stopped: 0,
+        }
+    }
+    fn reset(_: &mut LifeState, _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        state: &mut LifeState,
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        _: &mut ProcessContext,
+    ) -> ProcessStatus {
+        state.count = state.count.saturating_add(1);
+        ProcessStatus::Continue
+    }
+    fn save_state_with_context(params: &TestParams, _: aura_core::StateContext) -> Vec<u8> {
+        vec![b'C', params.0.load(Ordering::Relaxed)]
+    }
+    fn load_state_with_context(
+        params: &TestParams,
+        _: aura_core::StateContext,
+        blob: &[u8],
+    ) -> bool {
+        let [b'C', value] = blob else {
+            return false;
+        };
+        params.0.store(*value, Ordering::Relaxed);
+        true
+    }
+    fn start_processing(state: &mut LifeState, params: &TestParams) {
+        state.started = state.started.saturating_add(1);
+        state.count = params.0.load(Ordering::Relaxed);
+    }
+    fn stop_processing(state: &mut LifeState, params: &TestParams) {
+        state.stopped = state.stopped.saturating_add(1);
+        params.0.store(state.count, Ordering::Relaxed);
+    }
+    fn deactivate(_: &mut LifeState, _: &TestParams) {
+        LIFE_DEACTIVATED.store(true, Ordering::Relaxed);
+    }
+    fn apply_loaded_state(state: &mut LifeState, params: &TestParams) {
+        state.loaded = true;
+        state.count = params.0.load(Ordering::Relaxed);
+    }
+}
+
+fn with_life(test: impl FnOnce(*const clap_plugin, &TestParams)) {
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: ptr::null_mut(),
+        name: c"Test".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: None,
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+    unsafe {
+        let plugin = factory_create_plugin::<LifePlugin>(ptr::null(), &host, c"state".as_ptr());
+        assert!(!plugin.is_null());
+        let params = Arc::clone(&Instance::<LifePlugin>::from_plugin(plugin).unwrap().params);
+        test(plugin, &params);
+        plugin_destroy::<LifePlugin>(plugin);
+    }
+}
+
+fn life_process(plugin: *const clap_plugin) {
+    let block = clap_process {
+        steady_time: -1,
+        frames_count: 8,
+        transport: ptr::null(),
+        audio_inputs: ptr::null(),
+        audio_outputs: ptr::null_mut(),
+        audio_inputs_count: 0,
+        audio_outputs_count: 0,
+        in_events: ptr::null(),
+        out_events: ptr::null(),
+    };
+    unsafe {
+        assert_eq!(
+            plugin_process::<LifePlugin>(plugin, &block),
+            CLAP_PROCESS_CONTINUE
+        );
+    }
+}
+
+fn life_save(plugin: *const clap_plugin) -> Vec<u8> {
+    let mut output = Vec::<u8>::new();
+    let stream = clap_ostream {
+        ctx: (&raw mut output).cast(),
+        write: Some(write),
+    };
+    assert!(unsafe { state_save::<LifePlugin>(plugin, &stream) });
+    output
+}
+
+fn life_load(plugin: *const clap_plugin, blob: Vec<u8>) -> bool {
+    let mut input = Cursor::new(blob);
+    let stream = clap_istream {
+        ctx: (&raw mut input).cast(),
+        read: Some(read),
+    };
+    unsafe { state_load::<LifePlugin>(plugin, &stream) }
+}
+
+#[test]
+fn stop_processing_copies_live_count_into_persist_before_save() {
+    with_life(|plugin, params| unsafe {
+        assert!(plugin_activate::<LifePlugin>(plugin, 48_000.0, 1, 8));
+        assert!(plugin_start_processing::<LifePlugin>(plugin));
+        life_process(plugin);
+        life_process(plugin);
+        plugin_stop_processing::<LifePlugin>(plugin);
+        assert_eq!(params.0.load(Ordering::Relaxed), 2);
+        assert_eq!(life_save(plugin), b"C\x02");
+        let stopped = Instance::<LifePlugin>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .as_ref()
+            .unwrap()
+            .stopped;
+        assert_eq!(stopped, 1);
+    });
+}
+
+#[test]
+fn load_while_suspended_applies_to_dsp() {
+    with_life(|plugin, params| unsafe {
+        assert!(plugin_activate::<LifePlugin>(plugin, 48_000.0, 1, 8));
+        assert!(plugin_start_processing::<LifePlugin>(plugin));
+        life_process(plugin);
+        plugin_stop_processing::<LifePlugin>(plugin);
+        assert!(life_load(plugin, b"C\x09".to_vec()));
+        assert_eq!(params.0.load(Ordering::Relaxed), 9);
+        let inst = Instance::<LifePlugin>::from_plugin(plugin).unwrap();
+        let state = inst.state.as_ref().unwrap();
+        assert!(state.loaded);
+        assert_eq!(state.count, 9);
+    });
+}
+
+#[test]
+fn load_while_inactive_skips_dsp_hook() {
+    with_life(|plugin, params| unsafe {
+        assert!(life_load(plugin, b"C\x09".to_vec()));
+        assert_eq!(params.0.load(Ordering::Relaxed), 9);
+        assert!(
+            Instance::<LifePlugin>::from_plugin(plugin)
+                .unwrap()
+                .state
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn deactivate_runs_before_dsp_drop() {
+    LIFE_DEACTIVATED.store(false, Ordering::Relaxed);
+    with_life(|plugin, _params| unsafe {
+        assert!(plugin_activate::<LifePlugin>(plugin, 48_000.0, 1, 8));
+        plugin_deactivate::<LifePlugin>(plugin);
+        assert!(
+            Instance::<LifePlugin>::from_plugin(plugin)
+                .unwrap()
+                .state
+                .is_none()
+        );
+        assert!(LIFE_DEACTIVATED.load(Ordering::Relaxed));
+    });
+}
+
+struct PanicStartPlugin;
+impl PluginLogic for PanicStartPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo::new("PanicStart", "Test", "0.1.0", "state")
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        _: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ProcessStatus::Continue
+    }
+    fn start_processing((): &mut (), _: &TestParams) {
+        panic!("start_processing boom");
+    }
+    fn stop_processing((): &mut (), _: &TestParams) {
+        panic!("stop_processing boom");
+    }
+}
+
+#[test]
+fn start_and_stop_processing_contain_author_panics() {
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: ptr::null_mut(),
+        name: c"Test".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: None,
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<PanicStartPlugin>(ptr::null(), &host, c"state".as_ptr());
+        assert!(plugin_init::<PanicStartPlugin>(plugin));
+        assert!(plugin_activate::<PanicStartPlugin>(plugin, 48_000.0, 1, 8));
+        let started =
+            std::panic::catch_unwind(|| plugin_start_processing::<PanicStartPlugin>(plugin));
+        assert!(matches!(started, Ok(false)));
+        Instance::<PanicStartPlugin>::from_plugin(plugin)
+            .unwrap()
+            .state = Some(());
+        let stopped = std::panic::catch_unwind(|| {
+            plugin_stop_processing::<PanicStartPlugin>(plugin);
+        });
+        assert!(stopped.is_ok());
+        plugin_deactivate::<PanicStartPlugin>(plugin);
+        plugin_destroy::<PanicStartPlugin>(plugin);
+    }
 }

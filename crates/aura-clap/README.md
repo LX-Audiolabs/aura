@@ -133,6 +133,7 @@ extensions remain explicit in the support matrix.
 |------|-------------|---------|
 | **>1 sidechain / N aux** | one SC in + one aux out max (`BusLayout::with_sidechain` / `with_aux`) | plugin needs more buses than that pair |
 | **Rich state hooks** (host blob > flat params) | v2 envelope is params + `#[persist]`. Extra opaque bytes = G5 | preset that is not param+persist |
+| **Loom CLAP contract G1–G5** | Segment transport, note `port_index`, silent rescan, lifecycle handoff, emit backpressure | Loom P07/P09/P10/P11. Brief: [`loom-contract.md`](loom-contract.md) |
 | **SysEx typed decode** | raw `SysEx8` / Flex already on `ump` | hardware bridge that wants a typed API |
 
 Implemented: poly mod, note expression, MIDI 2, one aux, preset-load. This does

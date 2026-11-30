@@ -212,6 +212,17 @@ impl Clone for NoteBuffer {
     }
 }
 
+fn event_sort_key(ev: &NoteEvent) -> (u32, u8) {
+    let rank = match ev.kind {
+        NoteEventKind::Off { .. } | NoteEventKind::Choke | NoteEventKind::End => 0,
+        NoteEventKind::On { .. } => 1,
+        NoteEventKind::Expression { .. }
+        | NoteEventKind::ParamMod { .. }
+        | NoteEventKind::ParamValue { .. } => 2,
+    };
+    (ev.sample_offset, rank)
+}
+
 impl NoteBuffer {
     #[must_use]
     pub const fn new() -> Self {
@@ -278,17 +289,17 @@ impl NoteBuffer {
             self.overflowed = true;
             return false;
         }
-        let off = ev.sample_offset;
+        let key = event_sort_key(&ev);
         if self
             .events
             .last()
-            .is_none_or(|last| last.sample_offset <= off)
+            .is_none_or(|last| event_sort_key(last) <= key)
         {
             self.events.push(ev);
         } else {
             let index = self
                 .events
-                .partition_point(|event| event.sample_offset <= off);
+                .partition_point(|event| event_sort_key(event) <= key);
             self.events.insert(index, ev);
         }
         true
@@ -625,6 +636,27 @@ mod tests {
         notes.clear();
         assert!(!notes.overflowed());
         assert!(notes.try_push(NoteEvent::off(0, 1, 60, 0.0)));
+    }
+
+    #[test]
+    fn equal_offset_off_inserts_before_on() {
+        let mut notes = NoteBuffer::new();
+        notes.push(NoteEvent::on(8, 1, 60, 1.0));
+        notes.push(NoteEvent::off(8, 1, 60, 0.0));
+        notes.push(NoteEvent::on(8, 2, 61, 1.0));
+        let kinds: Vec<_> = notes.iter().map(|event| event.kind).collect();
+        assert!(matches!(
+            kinds.as_slice(),
+            [
+                NoteEventKind::Off { .. },
+                NoteEventKind::On { .. },
+                NoteEventKind::On { .. }
+            ]
+        ));
+        assert_eq!(
+            notes.iter().map(|event| event.note_id).collect::<Vec<_>>(),
+            vec![1, 1, 2]
+        );
     }
 
     #[test]

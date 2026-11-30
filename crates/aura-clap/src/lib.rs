@@ -49,13 +49,13 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_IS_LIVE, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI2,
     CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF,
     CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END,
-    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
-    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
-    CLAP_TRANSPORT_HAS_TIME_SIGNATURE, CLAP_TRANSPORT_IS_LOOP_ACTIVE, CLAP_TRANSPORT_IS_PLAYING,
-    CLAP_TRANSPORT_IS_RECORDING, clap_event_header, clap_event_midi, clap_event_midi2,
-    clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
-    clap_event_param_value, clap_event_transport, clap_event_type, clap_input_events,
-    clap_output_events,
+    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT,
+    CLAP_TRANSPORT_HAS_BEATS_TIMELINE, CLAP_TRANSPORT_HAS_SECONDS_TIMELINE,
+    CLAP_TRANSPORT_HAS_TEMPO, CLAP_TRANSPORT_HAS_TIME_SIGNATURE, CLAP_TRANSPORT_IS_LOOP_ACTIVE,
+    CLAP_TRANSPORT_IS_PLAYING, CLAP_TRANSPORT_IS_RECORDING, clap_event_header, clap_event_midi,
+    clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
+    clap_event_param_mod, clap_event_param_value, clap_event_transport, clap_event_type,
+    clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::{
     CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS, CLAP_PORT_MONO, CLAP_PORT_STEREO,
@@ -271,6 +271,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
         scratch: ProcessScratch::new(),
         tuning_state,
         tuning_pool_changed: AtomicBool::new(false),
+        param_rescan_dirty: Arc::new(AtomicBool::new(false)),
     });
 
     let plugin = Box::new(clap_plugin {
@@ -392,6 +393,8 @@ pub(crate) struct Instance<L: PluginLogic> {
     tuning_state: Arc<tuning::TuningState>,
     /// Set by the host's `clap.tuning` `changed()` callback; consumed in process.
     tuning_pool_changed: AtomicBool,
+    /// Audio/GUI thread requests `CLAP_PARAM_RESCAN_VALUES` on the main thread.
+    param_rescan_dirty: Arc<AtomicBool>,
 }
 
 fn encode_process_mode(mode: ProcessMode) -> u8 {
@@ -422,6 +425,7 @@ unsafe fn take_plugin_data(plugin: *mut clap_plugin) -> *mut c_void {
 struct ProcessScratch {
     timed: Vec<TimedParamEvent>,
     tuning_events: Vec<aura_core::TuningEvent>,
+    transport_events: Vec<(u32, Transport)>,
     midi: MidiBuffer,
     midi_out: MidiBuffer,
     notes: NoteBuffer,
@@ -447,6 +451,7 @@ impl ProcessScratch {
         Self {
             timed: Vec::new(),
             tuning_events: Vec::new(),
+            transport_events: Vec::new(),
             midi: MidiBuffer::new(),
             midi_out: MidiBuffer::new(),
             notes: NoteBuffer::new(),
@@ -464,6 +469,7 @@ impl ProcessScratch {
     fn prepare(&mut self, max_frames: usize) {
         self.timed.reserve(MAX_INPUT_EVENTS);
         self.tuning_events.reserve(MAX_INPUT_EVENTS);
+        self.transport_events.reserve(MAX_INPUT_EVENTS);
         self.midi.set_limit(MAX_INPUT_EVENTS);
         self.midi_out.set_limit(MAX_NOTE_EVENTS);
         self.notes.set_limit(MAX_INPUT_EVENTS);
@@ -661,16 +667,37 @@ unsafe extern "C" fn plugin_deactivate<L: PluginLogic>(plugin: *const clap_plugi
     host_callback("CLAP", "deactivate", || {
         if let Some(inst) = unsafe { Instance::<L>::from_plugin(plugin) } {
             inst.active = false;
+            if let Some(state) = inst.state.as_mut() {
+                L::deactivate(state, &inst.params);
+            }
             inst.state = None;
         }
     });
 }
 
 unsafe extern "C" fn plugin_start_processing<L: PluginLogic>(plugin: *const clap_plugin) -> bool {
-    unsafe { Instance::<L>::from_plugin(plugin) }.is_some()
+    // Audio-thread lifecycle; fence for author hooks without logging.
+    aura_core::host_fence::realtime_callback_with(false, || {
+        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+            return false;
+        };
+        if let Some(state) = inst.state.as_mut() {
+            L::start_processing(state, &inst.params);
+        }
+        true
+    })
 }
 
-unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(_plugin: *const clap_plugin) {}
+unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(plugin: *const clap_plugin) {
+    aura_core::host_fence::realtime_callback_with((), || {
+        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+            return;
+        };
+        if let Some(state) = inst.state.as_mut() {
+            L::stop_processing(state, &inst.params);
+        }
+    });
+}
 
 unsafe extern "C" fn plugin_reset<L: PluginLogic>(plugin: *const clap_plugin) {
     host_callback("CLAP", "reset", || {
@@ -721,6 +748,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
 
         inst.scratch.timed.clear();
         inst.scratch.tuning_events.clear();
+        inst.scratch.transport_events.clear();
         inst.scratch.midi.clear();
         inst.scratch.notes.clear();
         inst.scratch.midi_out.clear();
@@ -736,6 +764,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                     process.in_events,
                     &mut inst.scratch.timed,
                     &mut inst.scratch.tuning_events,
+                    &mut inst.scratch.transport_events,
                     tuning_space_id,
                     &mut inst.scratch.midi,
                     &mut inst.scratch.notes,
@@ -836,6 +865,11 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
             let t = ev.sample_offset;
             if t > 0 && t < frames_u {
                 inst.scratch.splits.push(t);
+            }
+        }
+        for (t, _) in &inst.scratch.transport_events {
+            if *t > 0 && *t < frames_u {
+                inst.scratch.splits.push(*t);
             }
         }
         inst.scratch.splits.sort_unstable();
@@ -940,7 +974,13 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 .with_notes_out(std::mem::take(&mut inst.scratch.notes_out))
                 .with_ump_out(std::mem::take(&mut inst.scratch.ump_out))
                 .with_tuning(tuning.clone());
-            ctx.transport = transport;
+            ctx.block_offset = inst.scratch.splits[si];
+            ctx.transport = transport_at_segment(
+                transport,
+                &inst.scratch.transport_events,
+                inst.scratch.splits[si],
+                sample_rate,
+            );
 
             let mut chunk_status = unsafe {
                 run_process_chunk::<L>(
@@ -995,10 +1035,18 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 inst.scratch.notes_chunk.clear();
                 inst.scratch.ump_chunk.clear();
             }
-            unsafe {
+            let notes_ok = unsafe {
                 emit_midi_events_at(process.out_events, &ctx.midi_out, inst.scratch.splits[si]);
-                emit_note_events_at(process.out_events, &ctx.notes_out, inst.scratch.splits[si]);
+                let notes_ok = emit_note_events_at(
+                    process.out_events,
+                    &ctx.notes_out,
+                    inst.scratch.splits[si],
+                );
                 emit_ump_events_at(process.out_events, &ctx.ump_out, inst.scratch.splits[si]);
+                notes_ok
+            };
+            if !notes_ok {
+                chunk_status = ProcessStatus::Error;
             }
             inst.scratch.midi_out = std::mem::take(&mut ctx.midi_out);
             inst.scratch.midi_out.clear();
@@ -1006,6 +1054,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
             inst.scratch.notes_out.clear();
             inst.scratch.ump_out = std::mem::take(&mut ctx.ump_out);
             inst.scratch.ump_out.clear();
+            if ctx.param_rescan_requested {
+                inst.param_rescan_dirty.store(true, Ordering::Relaxed);
+            }
 
             match chunk_status {
                 ProcessStatus::Sleep => {}
@@ -1028,6 +1079,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
         // PDC: latency.changed is [main-thread] only — schedule callback.
         if inst.update_latency_cache() {
             inst.latency_dirty.store(true, Ordering::Relaxed);
+            host_request_callback(inst.host);
+        }
+        if inst.param_rescan_dirty.load(Ordering::Relaxed) {
             host_request_callback(inst.host);
         }
         // tail.changed is [audio-thread] when active — notify here, not via
@@ -1159,11 +1213,12 @@ unsafe fn run_process_chunk<L: PluginLogic>(
 }
 
 /// Collect timed param / MIDI / note / tuning events from the host input list.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 unsafe fn collect_input_events(
     in_events: *const clap_input_events,
     timed: &mut Vec<TimedParamEvent>,
     tuning_events: &mut Vec<aura_core::TuningEvent>,
+    transport_events: &mut Vec<(u32, Transport)>,
     tuning_space_id: u16,
     midi: &mut MidiBuffer,
     notes: &mut NoteBuffer,
@@ -1174,6 +1229,7 @@ unsafe fn collect_input_events(
     ump.clear();
     timed.clear();
     tuning_events.clear();
+    transport_events.clear();
     let mut has_midi2_notes = false;
     let ev = unsafe { &*in_events };
     let Some(size_fn) = ev.size else {
@@ -1322,6 +1378,10 @@ unsafe fn collect_input_events(
                     midi.push(header.time, msg);
                 }
             }
+            CLAP_EVENT_TRANSPORT => {
+                let t = unsafe { &*(hdr as *const clap_event_transport) };
+                transport_events.push((header.time, map_transport(t)));
+            }
             _ => {}
         }
     }
@@ -1460,16 +1520,23 @@ unsafe fn emit_param_events(queue: &ParamEventQueue, out: *const clap_output_eve
 }
 
 /// Push plugin-generated CLAP notes from [`ProcessContext::notes_out`].
-unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer, base: u32) {
+/// Returns false when the host rejected an event; a wildcard choke is then
+/// attempted so hanging notes do not stick.
+unsafe fn emit_note_events_at(
+    out: *const clap_output_events,
+    notes: &NoteBuffer,
+    base: u32,
+) -> bool {
     if out.is_null() || notes.is_empty() {
-        return;
+        return true;
     }
     let Some(try_push) = (unsafe { &*out }).try_push else {
-        return;
+        return true;
     };
+    let mut ok = true;
     for ev in notes.iter() {
         let time = ev.sample_offset.saturating_add(base);
-        match ev.kind {
+        let pushed = match ev.kind {
             NoteEventKind::On { .. }
             | NoteEventKind::Off { .. }
             | NoteEventKind::Choke
@@ -1487,13 +1554,13 @@ unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer
                 let mut e = clap_event_note {
                     header: event_header(type_, size_of::<clap_event_note>() as u32),
                     note_id: ev.note_id,
-                    port_index: -1,
+                    port_index: ev.port_index,
                     channel: ev.channel,
                     key: ev.key,
                     velocity,
                 };
                 e.header.time = time;
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
+                unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
             }
             NoteEventKind::Expression { id, value } => {
                 let mut e = clap_event_note_expression {
@@ -1509,11 +1576,25 @@ unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer
                     value,
                 };
                 e.header.time = time;
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
+                unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
             }
-            NoteEventKind::ParamMod { .. } | NoteEventKind::ParamValue { .. } => {}
-        }
+            NoteEventKind::ParamMod { .. } | NoteEventKind::ParamValue { .. } => true,
+        };
+        ok &= pushed;
     }
+    if !ok {
+        let mut choke = clap_event_note {
+            header: event_header(CLAP_EVENT_NOTE_CHOKE, size_of::<clap_event_note>() as u32),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            velocity: 0.0,
+        };
+        choke.header.time = base;
+        unsafe { try_push(out, &choke as *const _ as *const clap_event_header) };
+    }
+    ok
 }
 
 /// Push plugin-generated UMP from [`ProcessContext::ump_out`] as `CLAP_EVENT_MIDI2`.
@@ -1580,6 +1661,38 @@ fn map_transport(t: &clap_event_transport) -> Transport {
             .then_some((t.tsig_num, t.tsig_denom)),
         bar_number: beats.then_some(t.bar_number),
     }
+}
+
+fn advance_transport(mut transport: Transport, samples: u32, sample_rate: f64) -> Transport {
+    if samples == 0 || sample_rate <= 0.0 {
+        return transport;
+    }
+    let seconds = f64::from(samples) / sample_rate;
+    if let Some(pos) = transport.position_seconds.as_mut() {
+        *pos += seconds;
+    }
+    if let (Some(pos), Some(tempo)) = (transport.position_beats.as_mut(), transport.tempo) {
+        *pos += seconds * (tempo / 60.0);
+    }
+    transport
+}
+
+fn transport_at_segment(
+    block: Option<Transport>,
+    events: &[(u32, Transport)],
+    t0: u32,
+    sample_rate: f64,
+) -> Option<Transport> {
+    let mut current = block;
+    let mut origin = 0u32;
+    for &(time, event) in events {
+        if time > t0 {
+            break;
+        }
+        current = Some(event);
+        origin = time;
+    }
+    current.map(|transport| advance_transport(transport, t0.saturating_sub(origin), sample_rate))
 }
 
 unsafe extern "C" fn plugin_get_extension<L: PluginLogic>(
@@ -1660,14 +1773,16 @@ unsafe extern "C" fn plugin_on_main_thread<L: PluginLogic>(plugin: *const clap_p
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return;
     };
-    if !inst.latency_dirty.swap(false, Ordering::Relaxed) {
-        return;
+    if inst.latency_dirty.swap(false, Ordering::Relaxed) {
+        // Mid-run latency change: notify + restart so the host re-activates
+        // and re-reads get() for PDC (free-audio: change only during activate,
+        // otherwise request_restart).
+        host_latency_changed(inst.host);
+        host_request_restart(inst.host);
     }
-    // Mid-run latency change: notify + restart so the host re-activates
-    // and re-reads get() for PDC (free-audio: change only during activate,
-    // otherwise request_restart).
-    host_latency_changed(inst.host);
-    host_request_restart(inst.host);
+    if inst.param_rescan_dirty.swap(false, Ordering::Relaxed) {
+        unsafe { request_param_rescan(inst.host) };
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2330,6 +2445,7 @@ struct ClapBridge {
     host: *const clap_host,
     /// Same cell as [`Instance::host_scale`] — logical→physical for resize.
     host_scale: Arc<AtomicU64>,
+    param_rescan_dirty: Arc<AtomicBool>,
 }
 
 // SAFETY: used from the GUI thread only; `host` is valid for the plugin
@@ -2418,6 +2534,11 @@ impl EditorBridge for ClapBridge {
         if scale.is_finite() && scale > 0.0 {
             self.host_scale.store(scale.to_bits(), Ordering::Relaxed);
         }
+    }
+
+    fn request_param_rescan(&self) {
+        self.param_rescan_dirty.store(true, Ordering::Relaxed);
+        host_request_callback(self.host);
     }
 }
 
@@ -2709,6 +2830,7 @@ unsafe extern "C" fn gui_set_parent<L: PluginLogic>(
             events: Arc::clone(&inst.param_events),
             host: inst.host,
             host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
         }))
         .with_sample_rate(inst.sample_rate);
     editor.open(parent, ctx);
@@ -2943,6 +3065,9 @@ unsafe extern "C" fn state_load<L: PluginLogic>(
 
         let ok = L::load_state_with_context(&inst.params, aura_core::StateContext::Project, &blob);
         if ok {
+            if let Some(state) = inst.state.as_mut() {
+                L::apply_loaded_state(state, &inst.params);
+            }
             // Values changed behind the host's back: per CLAP spec the plugin
             // must ask for a value rescan after a state load, or the host (and
             // clap-validator's state-reproducibility tests) sees stale values.
@@ -3038,6 +3163,9 @@ unsafe extern "C" fn state_context_load<L: PluginLogic>(
         }
         let ok = L::load_state_with_context(&inst.params, context, &blob);
         if ok {
+            if let Some(state) = inst.state.as_mut() {
+                L::apply_loaded_state(state, &inst.params);
+            }
             unsafe { request_param_rescan(inst.host) };
         }
         ok
@@ -3485,7 +3613,8 @@ mod midi2_note_bridge_tests {
             size: Some(size),
             get: Some(get),
         };
-        let (mut timed, mut tuning, mut midi, mut notes, mut ump) = (
+        let (mut timed, mut tuning, mut transport, mut midi, mut notes, mut ump) = (
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MidiBuffer::new(),
@@ -3497,6 +3626,7 @@ mod midi2_note_bridge_tests {
                 &input,
                 &mut timed,
                 &mut tuning,
+                &mut transport,
                 0,
                 &mut midi,
                 &mut notes,
@@ -3553,7 +3683,8 @@ mod midi2_note_bridge_tests {
             size: Some(size),
             get: Some(get),
         };
-        let (mut timed, mut tuning, mut midi, mut notes, mut ump) = (
+        let (mut timed, mut tuning, mut transport, mut midi, mut notes, mut ump) = (
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MidiBuffer::new(),
@@ -3565,6 +3696,7 @@ mod midi2_note_bridge_tests {
                 &input,
                 &mut timed,
                 &mut tuning,
+                &mut transport,
                 0,
                 &mut midi,
                 &mut notes,

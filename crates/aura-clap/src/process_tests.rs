@@ -646,3 +646,459 @@ fn midi2_fallback_retains_note_off_at_end_of_8192_events_without_heap() {
         destroy_probe(plugin);
     }
 }
+
+struct NotePortPlugin;
+impl PluginLogic for NotePortPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo {
+            emits_midi: true,
+            ..StatusPlugin::info()
+        }
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ctx.notes_out.push(NoteEvent::on(0, 7, 67, 0.8));
+        ProcessStatus::Continue
+    }
+}
+
+struct NotePortTrace {
+    events: Vec<(u16, i16)>,
+}
+unsafe extern "C" fn collect_note_ports(
+    list: *const clap_output_events,
+    header: *const clap_event_header,
+) -> bool {
+    let type_ = unsafe { (*header).type_ };
+    if matches!(
+        type_,
+        CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF | CLAP_EVENT_NOTE_CHOKE | CLAP_EVENT_NOTE_END
+    ) {
+        let event = unsafe { &*header.cast::<clap_event_note>() };
+        unsafe { &mut *(*list).ctx.cast::<NotePortTrace>() }
+            .events
+            .push((type_, event.port_index));
+    }
+    true
+}
+
+#[test]
+fn emitted_note_on_keeps_author_port() {
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(collect_note_ports),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<NotePortPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<NotePortPlugin>(plugin));
+        assert!(plugin_activate::<NotePortPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<NotePortPlugin>(plugin));
+        let status = plugin_process::<NotePortPlugin>(plugin, &event_block(ptr::null(), &output));
+        plugin_stop_processing::<NotePortPlugin>(plugin);
+        plugin_deactivate::<NotePortPlugin>(plugin);
+        plugin_destroy::<NotePortPlugin>(plugin);
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_ON, 0)]);
+    }
+}
+
+#[test]
+fn overflow_wildcard_choke_stays_unspecified() {
+    unsafe extern "C" fn size(_: *const clap_input_events) -> u32 {
+        8193
+    }
+    unsafe extern "C" fn get(_: *const clap_input_events, _: u32) -> *const clap_event_header {
+        ptr::null()
+    }
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let input = clap_input_events {
+        ctx: ptr::null_mut(),
+        size: Some(size),
+        get: Some(get),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(collect_note_ports),
+    };
+    unsafe {
+        let plugin = probe_plugin();
+        let status = plugin_process::<ProbePlugin>(plugin, &event_block(&input, &output));
+        destroy_probe(plugin);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
+    }
+}
+
+#[test]
+fn host_rejects_note_on_reports_error_and_choke() {
+    unsafe extern "C" fn accept_choke_only(
+        list: *const clap_output_events,
+        header: *const clap_event_header,
+    ) -> bool {
+        let type_ = unsafe { (*header).type_ };
+        if type_ == CLAP_EVENT_NOTE_ON {
+            return false;
+        }
+        if type_ == CLAP_EVENT_NOTE_CHOKE {
+            let event = unsafe { &*header.cast::<clap_event_note>() };
+            if event.note_id == -1
+                && event.port_index == -1
+                && event.channel == -1
+                && event.key == -1
+            {
+                unsafe { &mut *(*list).ctx.cast::<NotePortTrace>() }
+                    .events
+                    .push((type_, event.port_index));
+            }
+        }
+        true
+    }
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(accept_choke_only),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<NotePortPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<NotePortPlugin>(plugin));
+        assert!(plugin_activate::<NotePortPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<NotePortPlugin>(plugin));
+        let (status, heap) = counted(|| {
+            plugin_process::<NotePortPlugin>(plugin, &event_block(ptr::null(), &output))
+        });
+        plugin_stop_processing::<NotePortPlugin>(plugin);
+        plugin_deactivate::<NotePortPlugin>(plugin);
+        plugin_destroy::<NotePortPlugin>(plugin);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(heap, 0);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
+    }
+}
+
+enum HostEv {
+    Param(clap_event_param_value),
+    Transport(clap_event_transport),
+}
+
+unsafe extern "C" fn mixed_size(list: *const clap_input_events) -> u32 {
+    unsafe { &*(*list).ctx.cast::<Vec<HostEv>>() }.len() as u32
+}
+
+unsafe extern "C" fn mixed_get(
+    list: *const clap_input_events,
+    index: u32,
+) -> *const clap_event_header {
+    match unsafe { &(*list).ctx.cast::<Vec<HostEv>>().as_ref().unwrap()[index as usize] } {
+        HostEv::Param(event) => &event.header,
+        HostEv::Transport(event) => &event.header,
+    }
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn beat_time(beats: f64) -> i64 {
+    (beats * clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR as f64).round() as i64
+}
+
+#[allow(clippy::cast_precision_loss)]
+fn sec_time(seconds: f64) -> i64 {
+    (seconds * clap_sys::fixedpoint::CLAP_SECTIME_FACTOR as f64).round() as i64
+}
+
+fn make_transport(time: u32, beats: f64, seconds: f64, tempo: f64) -> clap_event_transport {
+    clap_event_transport {
+        header: clap_event_header {
+            size: size_of::<clap_event_transport>() as u32,
+            time,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: clap_sys::events::CLAP_EVENT_TRANSPORT,
+            flags: 0,
+        },
+        flags: CLAP_TRANSPORT_HAS_TEMPO
+            | CLAP_TRANSPORT_HAS_BEATS_TIMELINE
+            | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE
+            | CLAP_TRANSPORT_IS_PLAYING,
+        song_pos_beats: beat_time(beats),
+        song_pos_seconds: sec_time(seconds),
+        tempo,
+        tempo_inc: 0.0,
+        loop_start_beats: 0,
+        loop_end_beats: 0,
+        loop_start_seconds: 0,
+        loop_end_seconds: 0,
+        bar_start: 0,
+        bar_number: 0,
+        tsig_num: 4,
+        tsig_denom: 4,
+    }
+}
+
+fn split_param(time: u32) -> clap_event_param_value {
+    clap_event_param_value {
+        header: clap_event_header {
+            size: size_of::<clap_event_param_value>() as u32,
+            time,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_PARAM_VALUE,
+            flags: 0,
+        },
+        param_id: 1,
+        cookie: ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value: 0.5,
+    }
+}
+
+struct TransportProbe;
+impl PluginLogic for TransportProbe {
+    type Params = TestParams;
+    type DspState = Vec<(u32, Option<f64>)>;
+    fn info() -> aura_core::PluginInfo {
+        StatusPlugin::info()
+    }
+    fn init(_: &TestParams, _: f64) -> Self::DspState {
+        Vec::new()
+    }
+    fn reset(_: &mut Self::DspState, _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        state: &mut Self::DspState,
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        state.push((
+            ctx.block_offset,
+            ctx.transport.and_then(|t| t.position_beats),
+        ));
+        ProcessStatus::Continue
+    }
+}
+
+fn run_transport_probe(
+    events: &mut Vec<HostEv>,
+    transport: &clap_event_transport,
+    frames: u32,
+) -> Vec<(u32, Option<f64>)> {
+    let input = clap_input_events {
+        ctx: (events as *mut Vec<HostEv>).cast(),
+        size: Some(mixed_size),
+        get: Some(mixed_get),
+    };
+    let block = clap_process {
+        steady_time: -1,
+        frames_count: frames,
+        transport,
+        audio_inputs: ptr::null(),
+        audio_outputs: ptr::null_mut(),
+        audio_inputs_count: 0,
+        audio_outputs_count: 0,
+        in_events: &input,
+        out_events: ptr::null(),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<TransportProbe>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<TransportProbe>(plugin));
+        assert!(plugin_activate::<TransportProbe>(
+            plugin, 48_000.0, 1, frames
+        ));
+        assert!(plugin_start_processing::<TransportProbe>(plugin));
+        let status = plugin_process::<TransportProbe>(plugin, &block);
+        let seen = Instance::<TransportProbe>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .take()
+            .unwrap();
+        plugin_stop_processing::<TransportProbe>(plugin);
+        plugin_deactivate::<TransportProbe>(plugin);
+        plugin_destroy::<TransportProbe>(plugin);
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        seen
+    }
+}
+
+#[test]
+fn segment_transport_advances_with_splits() {
+    let mut events = vec![
+        HostEv::Param(split_param(37)),
+        HostEv::Param(split_param(91)),
+    ];
+    let transport = make_transport(0, 8.0, 4.0, 120.0);
+    let seen = run_transport_probe(&mut events, &transport, 128);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(seen[1].0, 37);
+    assert_eq!(seen[2].0, 91);
+    let beats: Vec<f64> = seen.iter().map(|(_, b)| b.unwrap()).collect();
+    assert!((beats[0] - 8.0).abs() < 1e-9);
+    assert!((beats[1] - 8.001_541_666_666_667).abs() < 1e-9);
+    assert!((beats[2] - 8.003_791_666_666_667).abs() < 1e-9);
+}
+
+#[test]
+fn timed_transport_event_resets_segment_origin() {
+    let mut events = vec![
+        HostEv::Param(split_param(64)),
+        HostEv::Transport(make_transport(64, 16.0, 8.0, 120.0)),
+    ];
+    let transport = make_transport(0, 8.0, 4.0, 120.0);
+    let seen = run_transport_probe(&mut events, &transport, 128);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(seen[1].0, 64);
+    assert!((seen[0].1.unwrap() - 8.0).abs() < 1e-9);
+    assert!((seen[1].1.unwrap() - 16.0).abs() < 1e-9);
+}
+
+struct RescanHost {
+    callbacks: AtomicU32,
+    rescans: AtomicU32,
+    output: Vec<u16>,
+}
+
+unsafe extern "C" fn rescan_host_callback(host: *const clap_host) {
+    unsafe { &*(*host).host_data.cast::<RescanHost>() }
+        .callbacks
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn rescan_host_rescan(host: *const clap_host, flags: u32) {
+    assert_eq!(flags, CLAP_PARAM_RESCAN_VALUES);
+    unsafe { &*(*host).host_data.cast::<RescanHost>() }
+        .rescans
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn rescan_host_extension(
+    _: *const clap_host,
+    id: *const c_char,
+) -> *const c_void {
+    static PARAMS: clap_host_params = clap_host_params {
+        rescan: Some(rescan_host_rescan),
+        clear: None,
+        request_flush: None,
+    };
+    if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS {
+        (&raw const PARAMS).cast()
+    } else {
+        ptr::null()
+    }
+}
+
+unsafe extern "C" fn collect_event_types(
+    list: *const clap_output_events,
+    header: *const clap_event_header,
+) -> bool {
+    unsafe { &mut *(*list).ctx.cast::<RescanHost>() }
+        .output
+        .push(unsafe { (*header).type_ });
+    true
+}
+
+struct RescanPlugin;
+impl PluginLogic for RescanPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        StatusPlugin::info()
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ctx.request_param_rescan();
+        ProcessStatus::Continue
+    }
+}
+
+fn with_rescan_plugin(test: impl FnOnce(*const clap_plugin, &mut RescanHost)) {
+    let mut host_state = RescanHost {
+        callbacks: AtomicU32::new(0),
+        rescans: AtomicU32::new(0),
+        output: Vec::new(),
+    };
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: (&raw mut host_state).cast(),
+        name: c"Test".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: Some(rescan_host_extension),
+        request_restart: None,
+        request_process: None,
+        request_callback: Some(rescan_host_callback),
+    };
+    unsafe {
+        let plugin = factory_create_plugin::<RescanPlugin>(ptr::null(), &host, c"status".as_ptr());
+        assert!(plugin_init::<RescanPlugin>(plugin));
+        assert!(plugin_activate::<RescanPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<RescanPlugin>(plugin));
+        test(plugin, &mut host_state);
+        plugin_stop_processing::<RescanPlugin>(plugin);
+        plugin_deactivate::<RescanPlugin>(plugin);
+        plugin_destroy::<RescanPlugin>(plugin);
+    }
+}
+
+#[test]
+fn process_param_rescan_invalidates_host_without_automation() {
+    with_rescan_plugin(|plugin, host| {
+        let output = clap_output_events {
+            ctx: (host as *mut RescanHost).cast(),
+            try_push: Some(collect_event_types),
+        };
+        unsafe {
+            let status = plugin_process::<RescanPlugin>(plugin, &event_block(ptr::null(), &output));
+            assert_eq!(status, CLAP_PROCESS_CONTINUE);
+            assert_eq!(host.callbacks.load(Ordering::Relaxed), 1);
+            assert_eq!(host.rescans.load(Ordering::Relaxed), 0);
+            plugin_on_main_thread::<RescanPlugin>(plugin);
+            assert_eq!(host.rescans.load(Ordering::Relaxed), 1);
+        }
+        assert_eq!(host.output, [] as [u16; 0]);
+    });
+}
+
+#[test]
+fn editor_param_rescan_invalidates_host_without_automation() {
+    with_rescan_plugin(|plugin, host| {
+        let inst = unsafe { Instance::<RescanPlugin>::from_plugin(plugin) }.unwrap();
+        let bridge = ClapBridge {
+            params: inst.params.clone(),
+            events: Arc::clone(&inst.param_events),
+            host: inst.host,
+            host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
+        };
+        bridge.request_param_rescan();
+        assert_eq!(host.callbacks.load(Ordering::Relaxed), 1);
+        assert_eq!(host.rescans.load(Ordering::Relaxed), 0);
+        unsafe { plugin_on_main_thread::<RescanPlugin>(plugin) };
+        assert_eq!(host.rescans.load(Ordering::Relaxed), 1);
+        assert!(!inst.param_events.has_pending());
+    });
+}

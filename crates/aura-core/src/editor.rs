@@ -46,6 +46,10 @@ pub trait EditorBridge: Send + Sync {
     fn set_scale_hint(&self, scale: f64) {
         let _ = scale;
     }
+
+    /// Ask the host to invalidate cached parameter values without automation.
+    /// Default: no-op. CLAP delivers `CLAP_PARAM_RESCAN_VALUES` on the main thread.
+    fn request_param_rescan(&self) {}
 }
 
 /// Track name and color supplied by a plugin host.

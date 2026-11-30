@@ -41,6 +41,8 @@ pub struct ProcessContext {
     pub sample_rate: f64,
     pub block_size: usize,
     pub process_mode: ProcessMode,
+    /// Host-block sample origin of this segment (`0` for an unsplit block).
+    pub block_offset: u32,
     /// Host timeline for this block; `None` when the host provides none.
     pub transport: Option<crate::transport::Transport>,
     /// Host → plugin MIDI / note events for this block (sorted by sample offset).
@@ -57,6 +59,8 @@ pub struct ProcessContext {
     pub ump_out: UmpBuffer,
     /// Host-driven tuning context (CLAP `clap.tuning`).
     pub tuning: Tuning,
+    /// Internal flag; prefer [`Self::request_param_rescan`]. Wrappers drain it after `process`.
+    pub param_rescan_requested: bool,
 }
 
 impl ProcessContext {
@@ -66,6 +70,7 @@ impl ProcessContext {
             sample_rate,
             block_size,
             process_mode: ProcessMode::Realtime,
+            block_offset: 0,
             transport: None,
             midi: MidiBuffer::new(),
             midi_out: MidiBuffer::new(),
@@ -74,7 +79,14 @@ impl ProcessContext {
             ump: UmpBuffer::new(),
             ump_out: UmpBuffer::new(),
             tuning: Tuning::disabled(),
+            param_rescan_requested: false,
         }
+    }
+
+    /// Ask the host to invalidate cached parameter values without emitting
+    /// automation or gestures. Audio-thread safe; wrappers deliver on main.
+    pub fn request_param_rescan(&mut self) {
+        self.param_rescan_requested = true;
     }
 
     #[must_use]
