@@ -25,6 +25,8 @@ Versioning: [SemVer](https://semver.org/).
   path; CLAP automation visits only events at the current split boundary.
 - Audio callback panic fences record failures without additional stderr logging.
   Rust panic hooks and unwinding remain outside the realtime guarantee.
+- CLAP note output keeps the author's `port_index` on On/Off/Choke/End instead of
+  rewriting it to the wildcard `-1`. Overflow recovery chokes stay unspecified.
 
 ### Tests
 

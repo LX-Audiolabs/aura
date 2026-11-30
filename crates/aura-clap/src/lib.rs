@@ -1487,7 +1487,7 @@ unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer
                 let mut e = clap_event_note {
                     header: event_header(type_, size_of::<clap_event_note>() as u32),
                     note_id: ev.note_id,
-                    port_index: -1,
+                    port_index: ev.port_index,
                     channel: ev.channel,
                     key: ev.key,
                     velocity,

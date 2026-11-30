@@ -646,3 +646,99 @@ fn midi2_fallback_retains_note_off_at_end_of_8192_events_without_heap() {
         destroy_probe(plugin);
     }
 }
+
+struct NotePortPlugin;
+impl PluginLogic for NotePortPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo {
+            emits_midi: true,
+            ..StatusPlugin::info()
+        }
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ctx.notes_out.push(NoteEvent::on(0, 7, 67, 0.8));
+        ProcessStatus::Continue
+    }
+}
+
+struct NotePortTrace {
+    events: Vec<(u16, i16)>,
+}
+unsafe extern "C" fn collect_note_ports(
+    list: *const clap_output_events,
+    header: *const clap_event_header,
+) -> bool {
+    let type_ = unsafe { (*header).type_ };
+    if matches!(
+        type_,
+        CLAP_EVENT_NOTE_ON | CLAP_EVENT_NOTE_OFF | CLAP_EVENT_NOTE_CHOKE | CLAP_EVENT_NOTE_END
+    ) {
+        let event = unsafe { &*header.cast::<clap_event_note>() };
+        unsafe { &mut *(*list).ctx.cast::<NotePortTrace>() }
+            .events
+            .push((type_, event.port_index));
+    }
+    true
+}
+
+#[test]
+fn emitted_note_on_keeps_author_port() {
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(collect_note_ports),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<NotePortPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<NotePortPlugin>(plugin));
+        assert!(plugin_activate::<NotePortPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<NotePortPlugin>(plugin));
+        let status = plugin_process::<NotePortPlugin>(plugin, &event_block(ptr::null(), &output));
+        plugin_stop_processing::<NotePortPlugin>(plugin);
+        plugin_deactivate::<NotePortPlugin>(plugin);
+        plugin_destroy::<NotePortPlugin>(plugin);
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_ON, 0)]);
+    }
+}
+
+#[test]
+fn overflow_wildcard_choke_stays_unspecified() {
+    unsafe extern "C" fn size(_: *const clap_input_events) -> u32 {
+        8193
+    }
+    unsafe extern "C" fn get(_: *const clap_input_events, _: u32) -> *const clap_event_header {
+        ptr::null()
+    }
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let input = clap_input_events {
+        ctx: ptr::null_mut(),
+        size: Some(size),
+        get: Some(get),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(collect_note_ports),
+    };
+    unsafe {
+        let plugin = probe_plugin();
+        let status = plugin_process::<ProbePlugin>(plugin, &event_block(&input, &output));
+        destroy_probe(plugin);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
+    }
+}
