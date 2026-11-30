@@ -742,3 +742,52 @@ fn overflow_wildcard_choke_stays_unspecified() {
         assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
     }
 }
+
+#[test]
+fn host_rejects_note_on_reports_error_and_choke() {
+    unsafe extern "C" fn accept_choke_only(
+        list: *const clap_output_events,
+        header: *const clap_event_header,
+    ) -> bool {
+        let type_ = unsafe { (*header).type_ };
+        if type_ == CLAP_EVENT_NOTE_ON {
+            return false;
+        }
+        if type_ == CLAP_EVENT_NOTE_CHOKE {
+            let event = unsafe { &*header.cast::<clap_event_note>() };
+            if event.note_id == -1
+                && event.port_index == -1
+                && event.channel == -1
+                && event.key == -1
+            {
+                unsafe { &mut *(*list).ctx.cast::<NotePortTrace>() }
+                    .events
+                    .push((type_, event.port_index));
+            }
+        }
+        true
+    }
+    let mut trace = NotePortTrace {
+        events: Vec::with_capacity(1),
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(accept_choke_only),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<NotePortPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<NotePortPlugin>(plugin));
+        assert!(plugin_activate::<NotePortPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<NotePortPlugin>(plugin));
+        let (status, heap) = counted(|| {
+            plugin_process::<NotePortPlugin>(plugin, &event_block(ptr::null(), &output))
+        });
+        plugin_stop_processing::<NotePortPlugin>(plugin);
+        plugin_deactivate::<NotePortPlugin>(plugin);
+        plugin_destroy::<NotePortPlugin>(plugin);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(heap, 0);
+        assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
+    }
+}

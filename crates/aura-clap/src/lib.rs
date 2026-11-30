@@ -995,10 +995,18 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 inst.scratch.notes_chunk.clear();
                 inst.scratch.ump_chunk.clear();
             }
-            unsafe {
+            let notes_ok = unsafe {
                 emit_midi_events_at(process.out_events, &ctx.midi_out, inst.scratch.splits[si]);
-                emit_note_events_at(process.out_events, &ctx.notes_out, inst.scratch.splits[si]);
+                let notes_ok = emit_note_events_at(
+                    process.out_events,
+                    &ctx.notes_out,
+                    inst.scratch.splits[si],
+                );
                 emit_ump_events_at(process.out_events, &ctx.ump_out, inst.scratch.splits[si]);
+                notes_ok
+            };
+            if !notes_ok {
+                chunk_status = ProcessStatus::Error;
             }
             inst.scratch.midi_out = std::mem::take(&mut ctx.midi_out);
             inst.scratch.midi_out.clear();
@@ -1460,16 +1468,23 @@ unsafe fn emit_param_events(queue: &ParamEventQueue, out: *const clap_output_eve
 }
 
 /// Push plugin-generated CLAP notes from [`ProcessContext::notes_out`].
-unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer, base: u32) {
+/// Returns false when the host rejected an event; a wildcard choke is then
+/// attempted so hanging notes do not stick.
+unsafe fn emit_note_events_at(
+    out: *const clap_output_events,
+    notes: &NoteBuffer,
+    base: u32,
+) -> bool {
     if out.is_null() || notes.is_empty() {
-        return;
+        return true;
     }
     let Some(try_push) = (unsafe { &*out }).try_push else {
-        return;
+        return true;
     };
+    let mut ok = true;
     for ev in notes.iter() {
         let time = ev.sample_offset.saturating_add(base);
-        match ev.kind {
+        let pushed = match ev.kind {
             NoteEventKind::On { .. }
             | NoteEventKind::Off { .. }
             | NoteEventKind::Choke
@@ -1493,7 +1508,7 @@ unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer
                     velocity,
                 };
                 e.header.time = time;
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
+                unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
             }
             NoteEventKind::Expression { id, value } => {
                 let mut e = clap_event_note_expression {
@@ -1509,11 +1524,25 @@ unsafe fn emit_note_events_at(out: *const clap_output_events, notes: &NoteBuffer
                     value,
                 };
                 e.header.time = time;
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
+                unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
             }
-            NoteEventKind::ParamMod { .. } | NoteEventKind::ParamValue { .. } => {}
-        }
+            NoteEventKind::ParamMod { .. } | NoteEventKind::ParamValue { .. } => true,
+        };
+        ok &= pushed;
     }
+    if !ok {
+        let mut choke = clap_event_note {
+            header: event_header(CLAP_EVENT_NOTE_CHOKE, size_of::<clap_event_note>() as u32),
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            velocity: 0.0,
+        };
+        choke.header.time = base;
+        unsafe { try_push(out, &choke as *const _ as *const clap_event_header) };
+    }
+    ok
 }
 
 /// Push plugin-generated UMP from [`ProcessContext::ump_out`] as `CLAP_EVENT_MIDI2`.

@@ -27,6 +27,8 @@ Versioning: [SemVer](https://semver.org/).
   Rust panic hooks and unwinding remain outside the realtime guarantee.
 - CLAP note output keeps the author's `port_index` on On/Off/Choke/End instead of
   rewriting it to the wildcard `-1`. Overflow recovery chokes stay unspecified.
+- Host rejection of CLAP note output reports `CLAP_PROCESS_ERROR` and emits a
+  best-effort wildcard choke. Equal-time note Off/Choke/End insert before On.
 
 ### Tests
 
