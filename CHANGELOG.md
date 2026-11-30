@@ -29,6 +29,9 @@ Versioning: [SemVer](https://semver.org/).
   rewriting it to the wildcard `-1`. Overflow recovery chokes stay unspecified.
 - Host rejection of CLAP note output reports `CLAP_PROCESS_ERROR` and emits a
   best-effort wildcard choke. Equal-time note Off/Choke/End insert before On.
+- CLAP segment `process` now advances transport beats/seconds from the host-block
+  origin and applies timed `CLAP_EVENT_TRANSPORT`. `ProcessContext.block_offset`
+  is the host-block sample origin of the current segment.
 
 ### Tests
 

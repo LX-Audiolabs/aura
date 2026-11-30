@@ -791,3 +791,178 @@ fn host_rejects_note_on_reports_error_and_choke() {
         assert_eq!(trace.events, [(CLAP_EVENT_NOTE_CHOKE, -1)]);
     }
 }
+
+enum HostEv {
+    Param(clap_event_param_value),
+    Transport(clap_event_transport),
+}
+
+unsafe extern "C" fn mixed_size(list: *const clap_input_events) -> u32 {
+    unsafe { &*(*list).ctx.cast::<Vec<HostEv>>() }.len() as u32
+}
+
+unsafe extern "C" fn mixed_get(
+    list: *const clap_input_events,
+    index: u32,
+) -> *const clap_event_header {
+    match unsafe { &(*list).ctx.cast::<Vec<HostEv>>().as_ref().unwrap()[index as usize] } {
+        HostEv::Param(event) => &event.header,
+        HostEv::Transport(event) => &event.header,
+    }
+}
+
+fn beat_time(beats: f64) -> i64 {
+    (beats * clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR as f64).round() as i64
+}
+
+fn sec_time(seconds: f64) -> i64 {
+    (seconds * clap_sys::fixedpoint::CLAP_SECTIME_FACTOR as f64).round() as i64
+}
+
+fn make_transport(time: u32, beats: f64, seconds: f64, tempo: f64) -> clap_event_transport {
+    clap_event_transport {
+        header: clap_event_header {
+            size: size_of::<clap_event_transport>() as u32,
+            time,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: clap_sys::events::CLAP_EVENT_TRANSPORT,
+            flags: 0,
+        },
+        flags: CLAP_TRANSPORT_HAS_TEMPO
+            | CLAP_TRANSPORT_HAS_BEATS_TIMELINE
+            | CLAP_TRANSPORT_HAS_SECONDS_TIMELINE
+            | CLAP_TRANSPORT_IS_PLAYING,
+        song_pos_beats: beat_time(beats),
+        song_pos_seconds: sec_time(seconds),
+        tempo,
+        tempo_inc: 0.0,
+        loop_start_beats: 0,
+        loop_end_beats: 0,
+        loop_start_seconds: 0,
+        loop_end_seconds: 0,
+        bar_start: 0,
+        bar_number: 0,
+        tsig_num: 4,
+        tsig_denom: 4,
+    }
+}
+
+fn split_param(time: u32) -> clap_event_param_value {
+    clap_event_param_value {
+        header: clap_event_header {
+            size: size_of::<clap_event_param_value>() as u32,
+            time,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_PARAM_VALUE,
+            flags: 0,
+        },
+        param_id: 1,
+        cookie: ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        value: 0.5,
+    }
+}
+
+struct TransportProbe;
+impl PluginLogic for TransportProbe {
+    type Params = TestParams;
+    type DspState = Vec<(u32, Option<f64>)>;
+    fn info() -> aura_core::PluginInfo {
+        StatusPlugin::info()
+    }
+    fn init(_: &TestParams, _: f64) -> Self::DspState {
+        Vec::new()
+    }
+    fn reset(_: &mut Self::DspState, _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        state: &mut Self::DspState,
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        state.push((
+            ctx.block_offset,
+            ctx.transport.and_then(|t| t.position_beats),
+        ));
+        ProcessStatus::Continue
+    }
+}
+
+fn run_transport_probe(
+    events: &mut Vec<HostEv>,
+    transport: &clap_event_transport,
+    frames: u32,
+) -> Vec<(u32, Option<f64>)> {
+    let input = clap_input_events {
+        ctx: (events as *mut Vec<HostEv>).cast(),
+        size: Some(mixed_size),
+        get: Some(mixed_get),
+    };
+    let block = clap_process {
+        steady_time: -1,
+        frames_count: frames,
+        transport,
+        audio_inputs: ptr::null(),
+        audio_outputs: ptr::null_mut(),
+        audio_inputs_count: 0,
+        audio_outputs_count: 0,
+        in_events: &input,
+        out_events: ptr::null(),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<TransportProbe>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<TransportProbe>(plugin));
+        assert!(plugin_activate::<TransportProbe>(
+            plugin, 48_000.0, 1, frames
+        ));
+        assert!(plugin_start_processing::<TransportProbe>(plugin));
+        let status = plugin_process::<TransportProbe>(plugin, &block);
+        let seen = Instance::<TransportProbe>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .take()
+            .unwrap();
+        plugin_stop_processing::<TransportProbe>(plugin);
+        plugin_deactivate::<TransportProbe>(plugin);
+        plugin_destroy::<TransportProbe>(plugin);
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        seen
+    }
+}
+
+#[test]
+fn segment_transport_advances_with_splits() {
+    let mut events = vec![
+        HostEv::Param(split_param(37)),
+        HostEv::Param(split_param(91)),
+    ];
+    let transport = make_transport(0, 8.0, 4.0, 120.0);
+    let seen = run_transport_probe(&mut events, &transport, 128);
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(seen[1].0, 37);
+    assert_eq!(seen[2].0, 91);
+    let beats: Vec<f64> = seen.iter().map(|(_, b)| b.unwrap()).collect();
+    assert!((beats[0] - 8.0).abs() < 1e-9);
+    assert!((beats[1] - 8.001541666666667).abs() < 1e-9);
+    assert!((beats[2] - 8.003791666666667).abs() < 1e-9);
+}
+
+#[test]
+fn timed_transport_event_resets_segment_origin() {
+    let mut events = vec![
+        HostEv::Param(split_param(64)),
+        HostEv::Transport(make_transport(64, 16.0, 8.0, 120.0)),
+    ];
+    let transport = make_transport(0, 8.0, 4.0, 120.0);
+    let seen = run_transport_probe(&mut events, &transport, 128);
+    assert_eq!(seen.len(), 2);
+    assert_eq!(seen[0].0, 0);
+    assert_eq!(seen[1].0, 64);
+    assert!((seen[0].1.unwrap() - 8.0).abs() < 1e-9);
+    assert!((seen[1].1.unwrap() - 16.0).abs() < 1e-9);
+}

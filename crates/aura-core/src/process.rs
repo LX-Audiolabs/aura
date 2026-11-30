@@ -41,6 +41,8 @@ pub struct ProcessContext {
     pub sample_rate: f64,
     pub block_size: usize,
     pub process_mode: ProcessMode,
+    /// Host-block sample origin of this segment (`0` for an unsplit block).
+    pub block_offset: u32,
     /// Host timeline for this block; `None` when the host provides none.
     pub transport: Option<crate::transport::Transport>,
     /// Host → plugin MIDI / note events for this block (sorted by sample offset).
@@ -66,6 +68,7 @@ impl ProcessContext {
             sample_rate,
             block_size,
             process_mode: ProcessMode::Realtime,
+            block_offset: 0,
             transport: None,
             midi: MidiBuffer::new(),
             midi_out: MidiBuffer::new(),

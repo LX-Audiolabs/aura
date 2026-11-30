@@ -49,13 +49,13 @@ use clap_sys::events::{
     CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_IS_LIVE, CLAP_EVENT_MIDI, CLAP_EVENT_MIDI2,
     CLAP_EVENT_NOTE_CHOKE, CLAP_EVENT_NOTE_END, CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_NOTE_OFF,
     CLAP_EVENT_NOTE_ON, CLAP_EVENT_PARAM_GESTURE_BEGIN, CLAP_EVENT_PARAM_GESTURE_END,
-    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_TRANSPORT_HAS_BEATS_TIMELINE,
-    CLAP_TRANSPORT_HAS_SECONDS_TIMELINE, CLAP_TRANSPORT_HAS_TEMPO,
-    CLAP_TRANSPORT_HAS_TIME_SIGNATURE, CLAP_TRANSPORT_IS_LOOP_ACTIVE, CLAP_TRANSPORT_IS_PLAYING,
-    CLAP_TRANSPORT_IS_RECORDING, clap_event_header, clap_event_midi, clap_event_midi2,
-    clap_event_note, clap_event_note_expression, clap_event_param_gesture, clap_event_param_mod,
-    clap_event_param_value, clap_event_transport, clap_event_type, clap_input_events,
-    clap_output_events,
+    CLAP_EVENT_PARAM_MOD, CLAP_EVENT_PARAM_VALUE, CLAP_EVENT_TRANSPORT,
+    CLAP_TRANSPORT_HAS_BEATS_TIMELINE, CLAP_TRANSPORT_HAS_SECONDS_TIMELINE,
+    CLAP_TRANSPORT_HAS_TEMPO, CLAP_TRANSPORT_HAS_TIME_SIGNATURE, CLAP_TRANSPORT_IS_LOOP_ACTIVE,
+    CLAP_TRANSPORT_IS_PLAYING, CLAP_TRANSPORT_IS_RECORDING, clap_event_header, clap_event_midi,
+    clap_event_midi2, clap_event_note, clap_event_note_expression, clap_event_param_gesture,
+    clap_event_param_mod, clap_event_param_value, clap_event_transport, clap_event_type,
+    clap_input_events, clap_output_events,
 };
 use clap_sys::ext::audio_ports::{
     CLAP_AUDIO_PORT_IS_MAIN, CLAP_EXT_AUDIO_PORTS, CLAP_PORT_MONO, CLAP_PORT_STEREO,
@@ -422,6 +422,7 @@ unsafe fn take_plugin_data(plugin: *mut clap_plugin) -> *mut c_void {
 struct ProcessScratch {
     timed: Vec<TimedParamEvent>,
     tuning_events: Vec<aura_core::TuningEvent>,
+    transport_events: Vec<(u32, Transport)>,
     midi: MidiBuffer,
     midi_out: MidiBuffer,
     notes: NoteBuffer,
@@ -447,6 +448,7 @@ impl ProcessScratch {
         Self {
             timed: Vec::new(),
             tuning_events: Vec::new(),
+            transport_events: Vec::new(),
             midi: MidiBuffer::new(),
             midi_out: MidiBuffer::new(),
             notes: NoteBuffer::new(),
@@ -464,6 +466,7 @@ impl ProcessScratch {
     fn prepare(&mut self, max_frames: usize) {
         self.timed.reserve(MAX_INPUT_EVENTS);
         self.tuning_events.reserve(MAX_INPUT_EVENTS);
+        self.transport_events.reserve(MAX_INPUT_EVENTS);
         self.midi.set_limit(MAX_INPUT_EVENTS);
         self.midi_out.set_limit(MAX_NOTE_EVENTS);
         self.notes.set_limit(MAX_INPUT_EVENTS);
@@ -721,6 +724,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
 
         inst.scratch.timed.clear();
         inst.scratch.tuning_events.clear();
+        inst.scratch.transport_events.clear();
         inst.scratch.midi.clear();
         inst.scratch.notes.clear();
         inst.scratch.midi_out.clear();
@@ -736,6 +740,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                     process.in_events,
                     &mut inst.scratch.timed,
                     &mut inst.scratch.tuning_events,
+                    &mut inst.scratch.transport_events,
                     tuning_space_id,
                     &mut inst.scratch.midi,
                     &mut inst.scratch.notes,
@@ -836,6 +841,11 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
             let t = ev.sample_offset;
             if t > 0 && t < frames_u {
                 inst.scratch.splits.push(t);
+            }
+        }
+        for (t, _) in &inst.scratch.transport_events {
+            if *t > 0 && *t < frames_u {
+                inst.scratch.splits.push(*t);
             }
         }
         inst.scratch.splits.sort_unstable();
@@ -940,7 +950,13 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 .with_notes_out(std::mem::take(&mut inst.scratch.notes_out))
                 .with_ump_out(std::mem::take(&mut inst.scratch.ump_out))
                 .with_tuning(tuning.clone());
-            ctx.transport = transport;
+            ctx.block_offset = inst.scratch.splits[si];
+            ctx.transport = transport_at_segment(
+                transport,
+                &inst.scratch.transport_events,
+                inst.scratch.splits[si],
+                sample_rate,
+            );
 
             let mut chunk_status = unsafe {
                 run_process_chunk::<L>(
@@ -1172,6 +1188,7 @@ unsafe fn collect_input_events(
     in_events: *const clap_input_events,
     timed: &mut Vec<TimedParamEvent>,
     tuning_events: &mut Vec<aura_core::TuningEvent>,
+    transport_events: &mut Vec<(u32, Transport)>,
     tuning_space_id: u16,
     midi: &mut MidiBuffer,
     notes: &mut NoteBuffer,
@@ -1182,6 +1199,7 @@ unsafe fn collect_input_events(
     ump.clear();
     timed.clear();
     tuning_events.clear();
+    transport_events.clear();
     let mut has_midi2_notes = false;
     let ev = unsafe { &*in_events };
     let Some(size_fn) = ev.size else {
@@ -1329,6 +1347,10 @@ unsafe fn collect_input_events(
                 if let Some(msg) = packet.to_midi1() {
                     midi.push(header.time, msg);
                 }
+            }
+            CLAP_EVENT_TRANSPORT => {
+                let t = unsafe { &*(hdr as *const clap_event_transport) };
+                transport_events.push((header.time, map_transport(t)));
             }
             _ => {}
         }
@@ -1609,6 +1631,38 @@ fn map_transport(t: &clap_event_transport) -> Transport {
             .then_some((t.tsig_num, t.tsig_denom)),
         bar_number: beats.then_some(t.bar_number),
     }
+}
+
+fn advance_transport(mut transport: Transport, samples: u32, sample_rate: f64) -> Transport {
+    if samples == 0 || sample_rate <= 0.0 {
+        return transport;
+    }
+    let seconds = f64::from(samples) / sample_rate;
+    if let Some(pos) = transport.position_seconds.as_mut() {
+        *pos += seconds;
+    }
+    if let (Some(pos), Some(tempo)) = (transport.position_beats.as_mut(), transport.tempo) {
+        *pos += seconds * (tempo / 60.0);
+    }
+    transport
+}
+
+fn transport_at_segment(
+    block: Option<Transport>,
+    events: &[(u32, Transport)],
+    t0: u32,
+    sample_rate: f64,
+) -> Option<Transport> {
+    let mut current = block;
+    let mut origin = 0u32;
+    for &(time, event) in events {
+        if time > t0 {
+            break;
+        }
+        current = Some(event);
+        origin = time;
+    }
+    current.map(|transport| advance_transport(transport, t0.saturating_sub(origin), sample_rate))
 }
 
 unsafe extern "C" fn plugin_get_extension<L: PluginLogic>(
@@ -3514,7 +3568,8 @@ mod midi2_note_bridge_tests {
             size: Some(size),
             get: Some(get),
         };
-        let (mut timed, mut tuning, mut midi, mut notes, mut ump) = (
+        let (mut timed, mut tuning, mut transport, mut midi, mut notes, mut ump) = (
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MidiBuffer::new(),
@@ -3526,6 +3581,7 @@ mod midi2_note_bridge_tests {
                 &input,
                 &mut timed,
                 &mut tuning,
+                &mut transport,
                 0,
                 &mut midi,
                 &mut notes,
@@ -3582,7 +3638,8 @@ mod midi2_note_bridge_tests {
             size: Some(size),
             get: Some(get),
         };
-        let (mut timed, mut tuning, mut midi, mut notes, mut ump) = (
+        let (mut timed, mut tuning, mut transport, mut midi, mut notes, mut ump) = (
+            Vec::new(),
             Vec::new(),
             Vec::new(),
             MidiBuffer::new(),
@@ -3594,6 +3651,7 @@ mod midi2_note_bridge_tests {
                 &input,
                 &mut timed,
                 &mut tuning,
+                &mut transport,
                 0,
                 &mut midi,
                 &mut notes,
