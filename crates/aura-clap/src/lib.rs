@@ -39,9 +39,9 @@ use aura_core::transport::Transport;
 use aura_core::{
     AudioBuffer, AudioConfig, BusLayout, ChannelConfig, NoteBuffer, NoteEvent, NoteEventKind,
     NoteExpression, NoteTarget, PluginLogic, ProcessContext, ProcessMode, ProcessStatus,
-    RemoteControlsPage, TimedParamEvent, Tuning, append_ump_as_notes_for_type, apply_at_time,
-    apply_non_chunked, host_callback, host_callback_with, layout_at, route_param_mod,
-    route_param_value, split_points_into,
+    RemoteControlsPage, TimedParamEvent, Tuning, append_ump_as_notes_for_type, apply_non_chunked,
+    host_callback, host_callback_with, layout_at, route_param_mod, route_param_value,
+    split_points_into,
 };
 use aura_core::{MidiBuffer, MidiMessage, Ump, UmpBuffer};
 use aura_params::{ParamFlags, ParamInfo, ParamRange, Params};
@@ -242,14 +242,21 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
     }
 
     let params = Arc::new(L::Params::default());
+    let param_infos = params.param_infos();
+    let layouts = L::bus_layouts();
+    let param_events = Arc::new(ParamEventQueue::with_params(
+        param_infos.iter().map(|info| info.id),
+    ));
     let desc = descriptor::<L>();
     let tuning_state = tuning::TuningState::new(host);
 
     let instance = Box::new(Instance::<L> {
         host,
         params,
+        param_infos,
+        layouts,
         editor: None,
-        param_events: Arc::new(ParamEventQueue::default()),
+        param_events,
         host_scale: Arc::new(AtomicU64::new(1.0f64.to_bits())),
         state: None,
         sample_rate: 44_100.0,
@@ -353,6 +360,8 @@ fn descriptor<L: PluginLogic>() -> &'static clap_plugin_descriptor {
 pub(crate) struct Instance<L: PluginLogic> {
     pub(crate) host: *const clap_host,
     pub(crate) params: Arc<L::Params>,
+    param_infos: Vec<ParamInfo>,
+    layouts: Vec<BusLayout>,
     /// Created on the main thread in `plugin_init`; `None` = no GUI.
     editor: Option<Box<dyn Editor>>,
     /// GUI → host param events, drained in process/flush.
@@ -430,6 +439,8 @@ struct ProcessScratch {
 /// Bitwig can emit a note-expression per sample per voice. Cap extras; keep
 /// on/off/choke so notes cannot stick. Slack in the reserve covers those.
 const MAX_NOTE_EVENTS: usize = 4096;
+/// Hard bound on host events, including essential notes and automation.
+const MAX_INPUT_EVENTS: usize = 8192;
 
 impl ProcessScratch {
     fn new() -> Self {
@@ -451,18 +462,18 @@ impl ProcessScratch {
     }
 
     fn prepare(&mut self, max_frames: usize) {
-        self.timed.reserve(256);
-        self.tuning_events.reserve(16);
-        self.midi.reserve(MAX_NOTE_EVENTS);
-        self.midi_out.reserve(256);
-        self.notes.reserve(MAX_NOTE_EVENTS + 128);
-        self.notes_out.reserve(256);
-        self.notes_chunk.reserve(MAX_NOTE_EVENTS + 128);
-        self.midi_chunk.reserve(MAX_NOTE_EVENTS);
-        self.ump.reserve(MAX_NOTE_EVENTS);
-        self.ump_out.reserve(256);
-        self.ump_chunk.reserve(MAX_NOTE_EVENTS);
-        self.splits.reserve(64);
+        self.timed.reserve(MAX_INPUT_EVENTS);
+        self.tuning_events.reserve(MAX_INPUT_EVENTS);
+        self.midi.set_limit(MAX_INPUT_EVENTS);
+        self.midi_out.set_limit(MAX_NOTE_EVENTS);
+        self.notes.set_limit(MAX_INPUT_EVENTS);
+        self.notes_out.set_limit(MAX_NOTE_EVENTS);
+        self.notes_chunk.set_limit(MAX_INPUT_EVENTS);
+        self.midi_chunk.set_limit(MAX_INPUT_EVENTS);
+        self.ump.set_limit(MAX_INPUT_EVENTS);
+        self.ump_out.set_limit(MAX_NOTE_EVENTS);
+        self.ump_chunk.set_limit(MAX_INPUT_EVENTS);
+        self.splits.reserve(2 * MAX_INPUT_EVENTS + 2);
         if self.silence.len() < max_frames {
             self.silence.resize(max_frames, 0.0);
         }
@@ -488,8 +499,7 @@ impl<L: PluginLogic> Instance<L> {
     }
 
     fn selected_layout(&self) -> BusLayout {
-        let layouts = L::bus_layouts();
-        layout_at(&layouts, self.layout_index)
+        layout_at(&self.layouts, self.layout_index)
     }
 
     /// Snapshot `PluginLogic::latency` into the cache. Returns `true` if it changed.
@@ -692,7 +702,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
     process: *const clap_process,
 ) -> clap_process_status {
     // Author `process` + buffer glue: never unwind into the host.
-    host_callback_with("CLAP", "process", CLAP_PROCESS_ERROR, || {
+    aura_core::host_fence::realtime_callback_with(CLAP_PROCESS_ERROR, || {
         let _denormals = aura_core::process::FtzDazGuard::new();
         let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
             return CLAP_PROCESS_ERROR;
@@ -718,7 +728,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
         inst.scratch.ump.clear();
         inst.scratch.ump_out.clear();
         let tuning_space_id = inst.tuning_state.space_id();
-        if !process.in_events.is_null() {
+        let input_ok = if process.in_events.is_null() {
+            true
+        } else {
             unsafe {
                 collect_input_events(
                     process.in_events,
@@ -728,9 +740,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                     &mut inst.scratch.midi,
                     &mut inst.scratch.notes,
                     &mut inst.scratch.ump,
-                );
-            };
-        }
+                )
+            }
+        };
         unsafe { emit_param_events(&inst.param_events, process.out_events) };
 
         let transport = if process.transport.is_null() {
@@ -811,14 +823,14 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
 
         // Sample-accurate: non-CHUNKED params apply at block start; CHUNKED
         // params split the block at their event times.
-        let infos = inst.params.param_infos();
-        apply_non_chunked(&*inst.params, &inst.scratch.timed, &infos);
+        let infos = &inst.param_infos;
+        apply_non_chunked(&*inst.params, &inst.scratch.timed, infos);
         let frames_u = frames as u32;
         split_points_into(
             &mut inst.scratch.splits,
             frames_u,
             &inst.scratch.timed,
-            &infos,
+            infos,
         );
         for ev in &inst.scratch.tuning_events {
             let t = ev.sample_offset;
@@ -842,17 +854,33 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 continue;
             }
             let chunk_len = t1 - t0;
-            apply_at_time(
-                &*inst.params,
-                &inst.scratch.timed,
-                inst.scratch.splits[si],
-                &infos,
-            );
-            let chunk_t0 = inst.scratch.splits[si];
-            for ev in &inst.scratch.tuning_events {
-                if ev.sample_offset == chunk_t0 {
-                    tuning.apply_event(ev);
+            // CLAP input events are time-ordered. Only visit this boundary's
+            // range, rather than rescanning all automation for every split.
+            let time = inst.scratch.splits[si];
+            let first = inst
+                .scratch
+                .timed
+                .partition_point(|event| event.sample_offset() < time);
+            let last = inst
+                .scratch
+                .timed
+                .partition_point(|event| event.sample_offset() <= time);
+            for event in &inst.scratch.timed[first..last] {
+                if aura_core::is_split_event(event, infos) {
+                    aura_core::apply_event(&*inst.params, *event);
                 }
+            }
+            let chunk_t0 = inst.scratch.splits[si];
+            let first = inst
+                .scratch
+                .tuning_events
+                .partition_point(|event| event.sample_offset < chunk_t0);
+            let last = inst
+                .scratch
+                .tuning_events
+                .partition_point(|event| event.sample_offset <= chunk_t0);
+            for ev in &inst.scratch.tuning_events[first..last] {
+                tuning.apply_event(ev);
             }
 
             if inst.scratch.silence.len() < t1 {
@@ -914,7 +942,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 .with_tuning(tuning.clone());
             ctx.transport = transport;
 
-            let chunk_status = unsafe {
+            let mut chunk_status = unsafe {
                 run_process_chunk::<L>(
                     state,
                     &inst.params,
@@ -929,6 +957,31 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                     &mut ctx,
                 )
             };
+
+            if !input_ok
+                || ctx.midi_out.overflowed()
+                || ctx.notes_out.overflowed()
+                || ctx.ump_out.overflowed()
+            {
+                ctx.midi_out.clear();
+                ctx.notes_out.clear();
+                ctx.ump_out.clear();
+                ctx.notes_out.push(NoteEvent {
+                    sample_offset: 0,
+                    note_id: -1,
+                    port_index: -1,
+                    channel: -1,
+                    key: -1,
+                    kind: NoteEventKind::Choke,
+                });
+                for channel in 0..16 {
+                    ctx.midi_out
+                        .push(0, MidiMessage::control_change(channel, 120, 0));
+                    ctx.midi_out
+                        .push(0, MidiMessage::control_change(channel, 123, 0));
+                }
+                chunk_status = ProcessStatus::Error;
+            }
 
             if single {
                 inst.scratch.midi = std::mem::take(&mut ctx.midi);
@@ -983,7 +1036,16 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
             host_tail_changed(inst.host);
         }
 
+        if !input_ok || status == ProcessStatus::Error {
+            for output in &out_ptrs[..out_ch] {
+                if !output.is_null() {
+                    unsafe { std::slice::from_raw_parts_mut(*output, frames) }.fill(0.0);
+                }
+            }
+            return CLAP_PROCESS_ERROR;
+        }
         match status {
+            ProcessStatus::Sleep if inst.param_events.has_pending() => CLAP_PROCESS_CONTINUE,
             ProcessStatus::Sleep => CLAP_PROCESS_SLEEP,
             ProcessStatus::Continue => CLAP_PROCESS_CONTINUE,
             ProcessStatus::TailFinished => CLAP_PROCESS_TAIL,
@@ -1106,7 +1168,7 @@ unsafe fn collect_input_events(
     midi: &mut MidiBuffer,
     notes: &mut NoteBuffer,
     ump: &mut UmpBuffer,
-) {
+) -> bool {
     midi.clear();
     notes.clear();
     ump.clear();
@@ -1115,12 +1177,30 @@ unsafe fn collect_input_events(
     let mut has_midi2_notes = false;
     let ev = unsafe { &*in_events };
     let Some(size_fn) = ev.size else {
-        return;
+        return true;
     };
     let Some(get_fn) = ev.get else {
-        return;
+        return true;
     };
     let n = unsafe { size_fn(ev) };
+    if n as usize > MAX_INPUT_EVENTS {
+        // Release existing voices instead of delivering a truncated stream
+        // that might have lost its note-off. The callback reports an error.
+        notes.push(NoteEvent {
+            sample_offset: 0,
+            note_id: -1,
+            port_index: -1,
+            channel: -1,
+            key: -1,
+            kind: NoteEventKind::Choke,
+        });
+        for channel in 0..16 {
+            midi.push(0, MidiMessage::control_change(channel, 120, 0));
+            midi.push(0, MidiMessage::control_change(channel, 123, 0));
+        }
+        aura_core::append_midi_as_ump(ump, midi);
+        return false;
+    }
     for i in 0..n {
         let hdr = unsafe { get_fn(ev, i) };
         if hdr.is_null() {
@@ -1254,9 +1334,10 @@ unsafe fn collect_input_events(
             notes,
             ump,
             message_type,
-            MAX_NOTE_EVENTS.saturating_sub(notes.len()),
+            MAX_INPUT_EVENTS.saturating_sub(notes.len()),
         );
     }
+    true
 }
 
 /// Flush has no process block: apply only mono parameter events, without allocation.
@@ -1346,38 +1427,36 @@ unsafe fn emit_param_events(queue: &ParamEventQueue, out: *const clap_output_eve
     let Some(try_push) = (unsafe { &*out }).try_push else {
         return;
     };
-    for ev in queue.drain() {
-        match ev {
-            ParamEvent::GestureBegin(param_id) | ParamEvent::GestureEnd(param_id) => {
-                let type_ = if matches!(ev, ParamEvent::GestureBegin(_)) {
-                    CLAP_EVENT_PARAM_GESTURE_BEGIN
-                } else {
-                    CLAP_EVENT_PARAM_GESTURE_END
-                };
-                let e = clap_event_param_gesture {
-                    header: event_header(type_, size_of::<clap_event_param_gesture>() as u32),
-                    param_id,
-                };
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
-            }
-            ParamEvent::Value { id, plain } => {
-                let e = clap_event_param_value {
-                    header: event_header(
-                        CLAP_EVENT_PARAM_VALUE,
-                        size_of::<clap_event_param_value>() as u32,
-                    ),
-                    param_id: id,
-                    cookie: ptr::null_mut(),
-                    note_id: -1,
-                    port_index: -1,
-                    channel: -1,
-                    key: -1,
-                    value: plain,
-                };
-                unsafe { try_push(out, &e as *const _ as *const clap_event_header) };
-            }
+    queue.drain_with(|ev| match ev {
+        ParamEvent::GestureBegin(param_id) | ParamEvent::GestureEnd(param_id) => {
+            let type_ = if matches!(ev, ParamEvent::GestureBegin(_)) {
+                CLAP_EVENT_PARAM_GESTURE_BEGIN
+            } else {
+                CLAP_EVENT_PARAM_GESTURE_END
+            };
+            let e = clap_event_param_gesture {
+                header: event_header(type_, size_of::<clap_event_param_gesture>() as u32),
+                param_id,
+            };
+            unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
         }
-    }
+        ParamEvent::Value { id, plain } => {
+            let e = clap_event_param_value {
+                header: event_header(
+                    CLAP_EVENT_PARAM_VALUE,
+                    size_of::<clap_event_param_value>() as u32,
+                ),
+                param_id: id,
+                cookie: ptr::null_mut(),
+                note_id: -1,
+                port_index: -1,
+                channel: -1,
+                key: -1,
+                value: plain,
+            };
+            unsafe { try_push(out, &e as *const _ as *const clap_event_header) }
+        }
+    });
 }
 
 /// Push plugin-generated CLAP notes from [`ProcessContext::notes_out`].

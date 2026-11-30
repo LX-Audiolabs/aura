@@ -14,28 +14,66 @@ pub struct MidiEvent {
 /// Ordered MIDI events for one audio block. Sorted by [`MidiEvent::sample_offset`].
 ///
 /// Format wrappers fill this from host event lists; synth/FX read it in
-/// `process`. No allocation after [`MidiBuffer::with_capacity`] / reuse via
-/// [`MidiBuffer::clear`].
-#[derive(Clone, Debug, Default)]
+/// `process`. Call [`MidiBuffer::set_limit`] before processing to prevent growth
+/// on the audio thread; [`MidiBuffer::clear`] reuses the prepared storage.
+#[derive(Debug, Default)]
 pub struct MidiBuffer {
     events: Vec<MidiEvent>,
+    limit: Option<usize>,
+    overflowed: bool,
+}
+
+impl Clone for MidiBuffer {
+    fn clone(&self) -> Self {
+        let mut events = Vec::with_capacity(self.limit.unwrap_or(self.events.len()));
+        events.extend_from_slice(&self.events);
+        Self {
+            events,
+            limit: self.limit,
+            overflowed: self.overflowed,
+        }
+    }
 }
 
 impl MidiBuffer {
     #[must_use]
     pub const fn new() -> Self {
-        Self { events: Vec::new() }
+        Self {
+            events: Vec::new(),
+            limit: None,
+            overflowed: false,
+        }
     }
 
     #[must_use]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             events: Vec::with_capacity(cap),
+            limit: None,
+            overflowed: false,
         }
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.overflowed = false;
+    }
+
+    /// Prepare a maximum event count. May allocate; call outside the audio callback.
+    /// Existing events beyond the limit are discarded and reported as overflow.
+    pub fn set_limit(&mut self, limit: usize) {
+        if self.events.len() > limit {
+            self.events.truncate(limit);
+            self.overflowed = true;
+        }
+        self.events.reserve(limit.saturating_sub(self.events.len()));
+        self.limit = Some(limit);
+    }
+
+    /// Whether an event was dropped since the last [`Self::clear`].
+    #[must_use]
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -54,23 +92,33 @@ impl MidiBuffer {
 
     /// Push an event. Keeps order by sample offset (stable insert).
     pub fn push(&mut self, sample_offset: u32, message: MidiMessage) {
+        self.try_push(sample_offset, message);
+    }
+
+    /// Insert an event, returning false on overflow in bounded mode.
+    /// After [`Self::set_limit`], insertion never allocates.
+    pub fn try_push(&mut self, sample_offset: u32, message: MidiMessage) -> bool {
+        if self.limit.is_some_and(|limit| self.events.len() >= limit) {
+            self.overflowed = true;
+            return false;
+        }
         let ev = MidiEvent {
             sample_offset,
             message,
         };
-        match self
+        if self
             .events
-            .binary_search_by_key(&sample_offset, |e| e.sample_offset)
+            .last()
+            .is_none_or(|last| last.sample_offset <= sample_offset)
         {
-            Ok(mut i) => {
-                // After equal offsets — preserve FIFO for same sample.
-                while i < self.events.len() && self.events[i].sample_offset == sample_offset {
-                    i += 1;
-                }
-                self.events.insert(i, ev);
-            }
-            Err(i) => self.events.insert(i, ev),
+            self.events.push(ev);
+        } else {
+            let index = self
+                .events
+                .partition_point(|event| event.sample_offset <= sample_offset);
+            self.events.insert(index, ev);
         }
+        true
     }
 
     pub fn iter(&self) -> impl Iterator<Item = MidiEvent> + '_ {
@@ -79,10 +127,13 @@ impl MidiBuffer {
 
     /// Events with `sample_offset` in `start..end` (half-open).
     pub fn iter_range(&self, start: u32, end: u32) -> impl Iterator<Item = MidiEvent> + '_ {
-        self.events
-            .iter()
-            .copied()
-            .filter(move |e| e.sample_offset >= start && e.sample_offset < end)
+        let first = self
+            .events
+            .partition_point(|event| event.sample_offset < start);
+        let last = self
+            .events
+            .partition_point(|event| event.sample_offset < end.max(start));
+        self.events[first..last].iter().copied()
     }
 
     /// Copy events in `start..end` with offsets rebased to `0` (chunk process).
@@ -97,11 +148,7 @@ impl MidiBuffer {
     pub fn copy_range_rebased(&mut self, src: &Self, start: u32, end: u32) {
         self.clear();
         for ev in src.iter_range(start, end) {
-            // Source is already sorted; push in order without binary insert.
-            self.events.push(MidiEvent {
-                sample_offset: ev.sample_offset.saturating_sub(start),
-                message: ev.message,
-            });
+            self.push(ev.sample_offset.saturating_sub(start), ev.message);
         }
     }
 
@@ -131,26 +178,64 @@ pub struct UmpEvent {
 /// (wrapped as type-0x2 UMP). VST3/LV2 lift 7-bit MIDI the same way.
 /// Packets that have no MIDI 1 image (per-note pitch bend, `SysEx8`, Flex)
 /// stay here only.
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct UmpBuffer {
     events: Vec<UmpEvent>,
+    limit: Option<usize>,
+    overflowed: bool,
+}
+
+impl Clone for UmpBuffer {
+    fn clone(&self) -> Self {
+        let mut events = Vec::with_capacity(self.limit.unwrap_or(self.events.len()));
+        events.extend_from_slice(&self.events);
+        Self {
+            events,
+            limit: self.limit,
+            overflowed: self.overflowed,
+        }
+    }
 }
 
 impl UmpBuffer {
     #[must_use]
     pub const fn new() -> Self {
-        Self { events: Vec::new() }
+        Self {
+            events: Vec::new(),
+            limit: None,
+            overflowed: false,
+        }
     }
 
     #[must_use]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             events: Vec::with_capacity(cap),
+            limit: None,
+            overflowed: false,
         }
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.overflowed = false;
+    }
+
+    /// Prepare a maximum event count. May allocate; call outside the audio callback.
+    /// Existing events beyond the limit are discarded and reported as overflow.
+    pub fn set_limit(&mut self, limit: usize) {
+        if self.events.len() > limit {
+            self.events.truncate(limit);
+            self.overflowed = true;
+        }
+        self.events.reserve(limit.saturating_sub(self.events.len()));
+        self.limit = Some(limit);
+    }
+
+    /// Whether an event was dropped since the last [`Self::clear`].
+    #[must_use]
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -168,22 +253,33 @@ impl UmpBuffer {
     }
 
     pub fn push(&mut self, sample_offset: u32, packet: Ump) {
+        self.try_push(sample_offset, packet);
+    }
+
+    /// Insert an event, returning false on overflow in bounded mode.
+    /// After [`Self::set_limit`], insertion never allocates.
+    pub fn try_push(&mut self, sample_offset: u32, packet: Ump) -> bool {
+        if self.limit.is_some_and(|limit| self.events.len() >= limit) {
+            self.overflowed = true;
+            return false;
+        }
         let ev = UmpEvent {
             sample_offset,
             packet,
         };
-        match self
+        if self
             .events
-            .binary_search_by_key(&sample_offset, |e| e.sample_offset)
+            .last()
+            .is_none_or(|last| last.sample_offset <= sample_offset)
         {
-            Ok(mut i) => {
-                while i < self.events.len() && self.events[i].sample_offset == sample_offset {
-                    i += 1;
-                }
-                self.events.insert(i, ev);
-            }
-            Err(i) => self.events.insert(i, ev),
+            self.events.push(ev);
+        } else {
+            let index = self
+                .events
+                .partition_point(|event| event.sample_offset <= sample_offset);
+            self.events.insert(index, ev);
         }
+        true
     }
 
     pub fn iter(&self) -> impl Iterator<Item = UmpEvent> + '_ {
@@ -199,10 +295,13 @@ impl UmpBuffer {
     }
 
     pub fn iter_range(&self, start: u32, end: u32) -> impl Iterator<Item = UmpEvent> + '_ {
-        self.events
-            .iter()
-            .copied()
-            .filter(move |e| e.sample_offset >= start && e.sample_offset < end)
+        let first = self
+            .events
+            .partition_point(|event| event.sample_offset < start);
+        let last = self
+            .events
+            .partition_point(|event| event.sample_offset < end.max(start));
+        self.events[first..last].iter().copied()
     }
 
     #[must_use]
@@ -215,10 +314,7 @@ impl UmpBuffer {
     pub fn copy_range_rebased(&mut self, src: &Self, start: u32, end: u32) {
         self.clear();
         for ev in src.iter_range(start, end) {
-            self.events.push(UmpEvent {
-                sample_offset: ev.sample_offset.saturating_sub(start),
-                packet: ev.packet,
-            });
+            self.push(ev.sample_offset.saturating_sub(start), ev.packet);
         }
     }
 
@@ -250,6 +346,104 @@ mod tests {
     use crate::message::MidiMessage;
 
     #[test]
+    fn bounded_clones_retain_prepared_storage_and_zero_limits_reject() {
+        let mut midi = MidiBuffer::new();
+        midi.set_limit(4);
+        let mut midi = midi.clone();
+        let midi_capacity = midi.events.capacity();
+        let mut ump = UmpBuffer::new();
+        ump.set_limit(4);
+        let mut ump = ump.clone();
+        let ump_capacity = ump.events.capacity();
+        for offset in 0..4 {
+            midi.push(offset, MidiMessage::note_on(0, 60, 100));
+            ump.push(offset, Ump::midi2_note_on(0, 0, 60, 100));
+        }
+        assert_eq!(midi.len(), 4);
+        assert_eq!(ump.len(), 4);
+        assert_eq!(midi.events.capacity(), midi_capacity);
+        assert_eq!(ump.events.capacity(), ump_capacity);
+        midi.set_limit(0);
+        ump.set_limit(0);
+        assert!(midi.is_empty() && ump.is_empty());
+        assert!(midi.overflowed() && ump.overflowed());
+        midi.clear();
+        ump.clear();
+        assert!(!midi.try_push(0, MidiMessage::note_on(0, 60, 100)));
+        assert!(!ump.try_push(0, Ump::midi2_note_on(0, 0, 60, 100)));
+    }
+
+    #[test]
+    fn bounded_midi_preserves_capacity_order_and_reports_overflow() {
+        let mut buf = MidiBuffer::new();
+        buf.set_limit(4);
+        let capacity = buf.events.capacity();
+        for (offset, key) in [(10, 60), (10, 61), (0, 62), (10, 63)] {
+            assert!(buf.try_push(offset, MidiMessage::note_on(0, key, 100)));
+        }
+        assert!(!buf.overflowed());
+        assert!(!buf.try_push(1, MidiMessage::note_off(0, 60, 0)));
+        assert!(buf.overflowed());
+        assert_eq!(buf.events.capacity(), capacity);
+        assert_eq!(
+            buf.iter()
+                .map(|e| e.message.note_number().unwrap())
+                .collect::<Vec<_>>(),
+            vec![62, 60, 61, 63]
+        );
+        buf.clear();
+        assert!(!buf.overflowed());
+        assert!(buf.try_push(0, MidiMessage::note_off(0, 60, 0)));
+    }
+
+    #[test]
+    fn bounded_copy_and_extend_do_not_grow_midi() {
+        let mut source = MidiBuffer::new();
+        source.push(2, MidiMessage::note_on(0, 60, 100));
+        source.push(4, MidiMessage::note_off(0, 60, 0));
+        let mut dest = MidiBuffer::new();
+        dest.set_limit(1);
+        let capacity = dest.events.capacity();
+        dest.copy_range_rebased(&source, 2, 5);
+        assert_eq!(dest.len(), 1);
+        assert_eq!(dest.as_slice()[0].sample_offset, 0);
+        assert!(dest.overflowed());
+        dest.clear();
+        dest.extend_rebased(&source, 3);
+        assert_eq!(dest.len(), 1);
+        assert!(dest.overflowed());
+        assert_eq!(dest.events.capacity(), capacity);
+    }
+
+    #[test]
+    fn bounded_ump_push_and_copy_preserve_capacity_and_fifo() {
+        let mut source = UmpBuffer::new();
+        for (offset, key) in [(8, 60), (8, 61), (0, 62), (8, 63)] {
+            source.push(offset, Ump::midi2_note_on(0, 0, key, 100));
+        }
+        assert_eq!(
+            source
+                .iter()
+                .map(|e| e.packet.note().unwrap())
+                .collect::<Vec<_>>(),
+            vec![62, 60, 61, 63]
+        );
+        let mut dest = UmpBuffer::new();
+        dest.set_limit(2);
+        let capacity = dest.events.capacity();
+        dest.copy_range_rebased(&source, 0, 9);
+        assert_eq!(dest.len(), 2);
+        assert!(dest.overflowed());
+        assert!(!dest.try_push(9, Ump::midi2_note_on(0, 0, 64, 100)));
+        assert_eq!(dest.events.capacity(), capacity);
+        dest.clear();
+        assert!(!dest.overflowed());
+        assert!(dest.try_push(8, Ump::midi2_note_on(0, 0, 60, 100)));
+        assert!(dest.try_push(0, Ump::midi2_note_on(0, 0, 61, 100)));
+        assert!(!dest.overflowed());
+    }
+
+    #[test]
     fn push_sorts_by_offset() {
         let mut buf = MidiBuffer::new();
         buf.push(10, MidiMessage::note_on(0, 60, 100));
@@ -259,6 +453,41 @@ mod tests {
         assert_eq!(offs, vec![0, 10, 10]);
         assert!(buf.as_slice()[1].message.is_note_on());
         assert!(buf.as_slice()[2].message.is_note_off());
+    }
+
+    #[test]
+    fn midi_and_ump_ranges_preserve_fifo_and_half_open_boundaries() {
+        let mut midi = MidiBuffer::new();
+        let mut ump = UmpBuffer::new();
+        for (offset, key) in [(0, 60), (5, 61), (5, 62), (10, 63), (u32::MAX, 64)] {
+            midi.push(offset, MidiMessage::note_on(0, key, 100));
+            ump.push(offset, Ump::midi2_note_on(0, 0, key, 100));
+        }
+        for (start, end, expected) in [
+            (0, 5, vec![60]),
+            (5, 10, vec![61, 62]),
+            (6, 11, vec![63]),
+            (5, 5, vec![]),
+            (10, 5, vec![]),
+            (u32::MAX, 0, vec![]),
+            (u32::MAX, u32::MAX, vec![]),
+            (11, u32::MAX, vec![]),
+        ] {
+            assert_eq!(
+                midi.iter_range(start, end)
+                    .map(|event| event.message.note_number().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+            assert_eq!(
+                ump.iter_range(start, end)
+                    .map(|event| event.packet.note().unwrap())
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(MidiBuffer::new().iter_range(5, 0).count(), 0);
+        assert_eq!(UmpBuffer::new().iter_range(0, 5).count(), 0);
     }
 
     #[test]

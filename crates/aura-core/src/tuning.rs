@@ -52,38 +52,10 @@ pub trait TuningProvider: Send + Sync {
     }
 }
 
-/// Default no-op provider: equal temperament, all notes play.
-#[derive(Debug, Clone, Copy)]
-struct NullTuning;
-
-impl TuningProvider for NullTuning {
-    fn relative_offset(
-        &self,
-        _port_index: i32,
-        _channel: i32,
-        _key: i32,
-        _sample_offset: u32,
-    ) -> f64 {
-        0.0
-    }
-
-    fn should_play(&self, _port_index: i32, _channel: i32, _key: i32) -> bool {
-        true
-    }
-
-    fn tuning_count(&self) -> u32 {
-        0
-    }
-
-    fn tuning_info(&self, _index: u32) -> Option<TuningInfo> {
-        None
-    }
-}
-
 /// Handle passed to [`crate::ProcessContext`] for per-voice tuning queries.
 #[derive(Clone)]
 pub struct Tuning {
-    provider: Arc<dyn TuningProvider>,
+    provider: Option<Arc<dyn TuningProvider>>,
 }
 
 impl Default for Tuning {
@@ -96,20 +68,22 @@ impl Tuning {
     /// Create a tuning handle backed by `provider`.
     #[must_use]
     pub fn new(provider: Arc<dyn TuningProvider>) -> Self {
-        Self { provider }
+        Self {
+            provider: Some(provider),
+        }
     }
 
     /// Equal temperament fallback; all notes play with zero offset.
     #[must_use]
     pub fn disabled() -> Self {
-        Self {
-            provider: Arc::new(NullTuning),
-        }
+        Self { provider: None }
     }
 
     /// Apply a host tuning-selection event.
     pub fn apply_event(&self, event: &TuningEvent) {
-        self.provider.apply(event);
+        if let Some(provider) = &self.provider {
+            provider.apply(event);
+        }
     }
 
     /// Relative tuning in semitones for `(port, channel, key)` at the given
@@ -122,26 +96,33 @@ impl Tuning {
         key: i32,
         sample_offset: u32,
     ) -> f64 {
-        self.provider
-            .relative_offset(port_index, channel, key, sample_offset)
+        self.provider.as_ref().map_or(0.0, |provider| {
+            provider.relative_offset(port_index, channel, key, sample_offset)
+        })
     }
 
     /// Returns `false` when the host wants the note suppressed.
     #[must_use]
     pub fn should_play(&self, port_index: i32, channel: i32, key: i32) -> bool {
-        self.provider.should_play(port_index, channel, key)
+        self.provider
+            .as_ref()
+            .is_none_or(|provider| provider.should_play(port_index, channel, key))
     }
 
     /// Number of tunings exposed by the host.
     #[must_use]
     pub fn tuning_count(&self) -> u32 {
-        self.provider.tuning_count()
+        self.provider
+            .as_ref()
+            .map_or(0, |provider| provider.tuning_count())
     }
 
     /// Metadata for the tuning at `index`.
     #[must_use]
     pub fn tuning_info(&self, index: u32) -> Option<TuningInfo> {
-        self.provider.tuning_info(index)
+        self.provider
+            .as_ref()
+            .and_then(|provider| provider.tuning_info(index))
     }
 }
 

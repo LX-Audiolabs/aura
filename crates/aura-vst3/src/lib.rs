@@ -39,10 +39,13 @@
 
 mod gui;
 
+use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_void};
 use std::marker::PhantomData;
+use std::ops::{Deref, DerefMut};
 use std::ptr;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock, PoisonError};
 
 use aura_core::info::PluginCategory;
 use aura_core::transport::Transport;
@@ -375,14 +378,64 @@ impl<L: PluginLogic> IPluginFactory2Trait for Factory<L> {
 // Component (IComponent + IAudioProcessor + IEditController, single object)
 // ---------------------------------------------------------------------------
 
-/// Runtime state behind a mutex: every COM method takes `&self`, so shared
-/// mutable state needs interior mutability. Uncontended in practice (host
-/// serializes audio-thread vs main-thread calls per spec).
+/// Exclusive runtime ownership. The audio thread attempts ownership once;
+/// lifecycle methods also reject overlapping calls. Unlock is a release store,
+/// never a kernel wakeup (unlike a contended OS mutex).
+struct Runtime<T> {
+    owned: AtomicBool,
+    value: UnsafeCell<T>,
+}
+
+// SAFETY: only the successful acquire-CAS owner can access value. Release in
+// RuntimeGuard::drop publishes all writes before another owner accesses it.
+// Moving ownership between threads requires T: Send, not T: Sync.
+unsafe impl<T: Send> Sync for Runtime<T> {}
+
+impl<T> Runtime<T> {
+    fn new(value: T) -> Self {
+        Self {
+            owned: AtomicBool::new(false),
+            value: UnsafeCell::new(value),
+        }
+    }
+    fn try_lock(&self) -> Option<RuntimeGuard<'_, T>> {
+        self.owned
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()
+            .map(|_| RuntimeGuard(self, PhantomData))
+    }
+}
+struct RuntimeGuard<'a, T>(&'a Runtime<T>, PhantomData<&'a mut T>);
+impl<T> Deref for RuntimeGuard<'_, T> {
+    type Target = T;
+    fn deref(&self) -> &T {
+        // SAFETY: this guard exclusively owns the runtime until drop.
+        unsafe { &*self.0.value.get() }
+    }
+}
+impl<T> DerefMut for RuntimeGuard<'_, T> {
+    fn deref_mut(&mut self) -> &mut T {
+        // SAFETY: this guard exclusively owns the runtime until drop.
+        unsafe { &mut *self.0.value.get() }
+    }
+}
+impl<T> Drop for RuntimeGuard<'_, T> {
+    fn drop(&mut self) {
+        self.0.owned.store(false, Ordering::Release);
+    }
+}
+
 struct Component<L: PluginLogic> {
     params: Arc<L::Params>,
     /// Shared with `IPlugView` (editor open/close, bridge, sample rate).
     gui: Arc<GuiState>,
-    inner: Mutex<Inner<L>>,
+    inner: Runtime<Inner<L>>,
+    layouts: Vec<BusLayout>,
+    layout_index: AtomicUsize,
+    accepts_midi: bool,
+    emits_midi: bool,
+    latency: AtomicU32,
+    tail: AtomicU32,
 }
 
 struct Inner<L: PluginLogic> {
@@ -423,11 +476,11 @@ impl ProcessScratch {
     }
 
     fn prepare(&mut self, max_frames: usize) {
-        self.midi.reserve(MAX_MIDI_EVENTS + 128);
-        self.midi_out.reserve(256);
-        self.notes_out.reserve(256);
-        self.ump.reserve(MAX_MIDI_EVENTS);
-        self.ump_out.reserve(256);
+        self.midi.set_limit(MAX_MIDI_EVENTS);
+        self.midi_out.set_limit(MAX_MIDI_EVENTS);
+        self.notes_out.set_limit(MAX_MIDI_EVENTS);
+        self.ump.set_limit(MAX_MIDI_EVENTS);
+        self.ump_out.set_limit(MAX_MIDI_EVENTS);
         if self.silence.len() < max_frames {
             self.silence.resize(max_frames, 0.0);
         }
@@ -445,7 +498,13 @@ impl<L: PluginLogic> Component<L> {
         Self {
             params,
             gui,
-            inner: Mutex::new(Inner {
+            layouts: L::bus_layouts(),
+            layout_index: AtomicUsize::new(0),
+            accepts_midi: L::info().accepts_midi_in,
+            emits_midi: L::info().emits_midi,
+            latency: AtomicU32::new(0),
+            tail: AtomicU32::new(0),
+            inner: Runtime::new(Inner {
                 state: None,
                 sample_rate: 44_100.0,
                 max_samples: 0,
@@ -459,14 +518,12 @@ impl<L: PluginLogic> Component<L> {
     }
 
     fn selected_layout(&self) -> BusLayout {
-        let layouts = L::bus_layouts();
-        let idx = self.lock().layout_index;
-        layout_at(&layouts, idx)
+        layout_at(&self.layouts, self.layout_index.load(Ordering::Relaxed))
     }
 
     /// Max main-bus channel count across all declared layouts (`BusInfo` report).
-    fn max_main_channels(is_input: bool) -> i32 {
-        let layouts = L::bus_layouts();
+    fn max_main_channels(&self, is_input: bool) -> i32 {
+        let layouts = &self.layouts;
         let n = layouts
             .iter()
             .map(|l| {
@@ -482,8 +539,8 @@ impl<L: PluginLogic> Component<L> {
     }
 
     /// Max sidechain-bus channel count across all declared layouts.
-    fn max_sidechain_channels() -> i32 {
-        let layouts = L::bus_layouts();
+    fn max_sidechain_channels(&self) -> i32 {
+        let layouts = &self.layouts;
         let n = layouts
             .iter()
             .map(|l| l.sidechain_input_channels())
@@ -493,18 +550,14 @@ impl<L: PluginLogic> Component<L> {
     }
 
     /// Max aux-out bus channel count across all declared layouts.
-    fn max_aux_channels() -> i32 {
-        let layouts = L::bus_layouts();
+    fn max_aux_channels(&self) -> i32 {
+        let layouts = &self.layouts;
         let n = layouts
             .iter()
             .map(|l| l.aux_output_channels())
             .max()
             .unwrap_or(0);
         n as i32
-    }
-
-    fn lock(&self) -> MutexGuard<'_, Inner<L>> {
-        self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     fn find_info(&self, id: u32) -> Option<ParamInfo> {
@@ -542,7 +595,7 @@ impl<L: PluginLogic> Component<L> {
     #[allow(clippy::too_many_lines)]
     unsafe fn process_audio(&self, data: *mut ProcessData) -> tresult {
         // Author `process` must not unwind across the COM ABI.
-        host_callback_with("VST3", "process", kInternalError, || {
+        aura_core::host_fence::realtime_callback_with(kInternalError, || {
             let _denormals = aura_core::process::FtzDazGuard::new();
             if data.is_null() {
                 return kInvalidArgument;
@@ -566,7 +619,10 @@ impl<L: PluginLogic> Component<L> {
                 return kResultOk;
             }
 
-            let mut inner = self.lock();
+            let Some(mut inner) = self.inner.try_lock() else {
+                unsafe { silence_outputs(data) };
+                return kResultFalse;
+            };
             if !inner.active || !inner.processing {
                 return kResultOk;
             }
@@ -575,7 +631,7 @@ impl<L: PluginLogic> Component<L> {
             }
             let sample_rate = inner.sample_rate;
             let process_mode = inner.process_mode;
-            let layout = layout_at(&L::bus_layouts(), inner.layout_index);
+            let layout = layout_at(&self.layouts, inner.layout_index);
             let main_in_ch = layout.main_input_channels() as usize;
             let sidechain_in_ch = layout.sidechain_input_channels() as usize;
             let main_out_ch = layout.main_output_channels() as usize;
@@ -650,11 +706,18 @@ impl<L: PluginLogic> Component<L> {
             inner.scratch.notes_out.clear();
             inner.scratch.ump.clear();
             inner.scratch.ump_out.clear();
-            if L::info().accepts_midi_in && !data.inputEvents.is_null() {
+            if self.accepts_midi && !data.inputEvents.is_null() {
                 unsafe { collect_input_events(data.inputEvents, &mut inner.scratch.midi) };
             }
             {
                 let scratch = &mut inner.scratch;
+                append_midi_as_ump(&mut scratch.ump, &scratch.midi);
+            }
+            let input_overflow = inner.scratch.midi.overflowed() || inner.scratch.ump.overflowed();
+            if input_overflow {
+                let scratch = &mut inner.scratch;
+                fill_note_offs(&mut scratch.midi);
+                scratch.ump.clear();
                 append_midi_as_ump(&mut scratch.ump, &scratch.midi);
             }
             let midi = std::mem::take(&mut inner.scratch.midi);
@@ -703,13 +766,22 @@ impl<L: PluginLogic> Component<L> {
                 ctx
             };
             inner.scratch.midi = std::mem::take(&mut ctx.midi);
-            if L::info().emits_midi && !data.outputEvents.is_null() {
+            if self.emits_midi && !data.outputEvents.is_null() {
                 append_ump_as_midi(&mut ctx.midi_out, &ctx.ump_out);
                 append_notes_as_midi(&mut ctx.midi_out, &ctx.notes_out);
-                if !ctx.midi_out.is_empty() {
+                if !input_overflow
+                    && !ctx.midi_out.is_empty()
+                    && !ctx.midi_out.overflowed()
+                    && !ctx.notes_out.overflowed()
+                    && !ctx.ump_out.overflowed()
+                {
                     unsafe { emit_output_events(data.outputEvents, &ctx.midi_out) };
                 }
             }
+            let overflowed = input_overflow
+                || ctx.midi_out.overflowed()
+                || ctx.notes_out.overflowed()
+                || ctx.ump_out.overflowed();
             inner.scratch.midi_out = std::mem::take(&mut ctx.midi_out);
             inner.scratch.midi_out.clear();
             inner.scratch.notes_out = std::mem::take(&mut ctx.notes_out);
@@ -717,6 +789,17 @@ impl<L: PluginLogic> Component<L> {
             inner.scratch.ump = std::mem::take(&mut ctx.ump);
             inner.scratch.ump_out = std::mem::take(&mut ctx.ump_out);
             inner.scratch.ump_out.clear();
+            if let Some(state) = inner.state.as_ref() {
+                self.latency.store(L::latency(state), Ordering::Relaxed);
+                self.tail.store(L::tail_length(state), Ordering::Relaxed);
+            }
+            if overflowed {
+                unsafe {
+                    silence_outputs(data);
+                    recover_output_events(data.outputEvents, &mut inner.scratch.midi_out);
+                };
+                return kResultFalse;
+            }
             kResultOk
         })
     }
@@ -796,11 +879,11 @@ impl<L: PluginLogic> IComponentTrait for Component<L> {
         }
         // Port counts (not channels): main ± sidechain in / main ± aux out.
         if dir == kInput as BusDirection {
-            let has_in = L::bus_layouts().iter().any(|l| l.main_in.is_some());
-            let has_sc = L::bus_layouts().iter().any(|l| l.sidechain_in.is_some());
+            let has_in = self.layouts.iter().any(|l| l.main_in.is_some());
+            let has_sc = self.layouts.iter().any(|l| l.sidechain_in.is_some());
             i32::from(has_in) + i32::from(has_sc)
         } else {
-            let has_aux = L::bus_layouts().iter().any(|l| l.aux_out.is_some());
+            let has_aux = self.layouts.iter().any(|l| l.aux_out.is_some());
             1 + i32::from(has_aux)
         }
     }
@@ -854,18 +937,18 @@ impl<L: PluginLogic> IComponentTrait for Component<L> {
         let is_input = dir == kInput as BusDirection;
         let (channels, name, bus_type) = if is_input {
             match index {
-                0 if Self::max_main_channels(true) > 0 => {
-                    (Self::max_main_channels(true), "Input", kMain)
+                0 if self.max_main_channels(true) > 0 => {
+                    (self.max_main_channels(true), "Input", kMain)
                 }
-                1 if Self::max_sidechain_channels() > 0 => {
-                    (Self::max_sidechain_channels(), "Sidechain", kAux)
+                1 if self.max_sidechain_channels() > 0 => {
+                    (self.max_sidechain_channels(), "Sidechain", kAux)
                 }
                 _ => return kInvalidArgument,
             }
         } else {
             match index {
-                0 => (Self::max_main_channels(false), "Output", kMain),
-                1 if Self::max_aux_channels() > 0 => (Self::max_aux_channels(), "Aux", kAux),
+                0 => (self.max_main_channels(false), "Output", kMain),
+                1 if self.max_aux_channels() > 0 => (self.max_aux_channels(), "Aux", kAux),
                 _ => return kInvalidArgument,
             }
         };
@@ -900,12 +983,14 @@ impl<L: PluginLogic> IComponentTrait for Component<L> {
     }
 
     unsafe fn setActive(&self, state: TBool) -> tresult {
-        let mut inner = self.lock();
+        let Some(mut inner) = self.inner.try_lock() else {
+            return kResultFalse;
+        };
         if state != 0 {
             if inner.active {
                 return kResultOk;
             }
-            let layout = layout_at(&L::bus_layouts(), inner.layout_index);
+            let layout = layout_at(&self.layouts, inner.layout_index);
             let config = AudioConfig::new(inner.sample_rate, inner.max_samples)
                 .with_process_mode(inner.process_mode)
                 .with_channels(layout.main_input_channels(), layout.main_output_channels())
@@ -916,12 +1001,16 @@ impl<L: PluginLogic> IComponentTrait for Component<L> {
             L::reset(&mut dsp, &self.params, &config);
             let scratch_frames = inner.max_samples.max(8192);
             inner.scratch.prepare(scratch_frames);
+            self.latency.store(L::latency(&dsp), Ordering::Relaxed);
+            self.tail.store(L::tail_length(&dsp), Ordering::Relaxed);
             inner.state = Some(dsp);
             inner.active = true;
         } else {
             inner.active = false;
             inner.processing = false;
             inner.state = None;
+            self.latency.store(0, Ordering::Relaxed);
+            self.tail.store(0, Ordering::Relaxed);
         }
         kResultOk
     }
@@ -967,7 +1056,7 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
             0
         };
 
-        let layouts = L::bus_layouts();
+        let layouts = &self.layouts;
         let Some(idx) = layouts.iter().position(|l| {
             l.main_input_channels() == in_ch
                 && l.sidechain_input_channels() == sidechain_ch
@@ -976,7 +1065,14 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
         }) else {
             return kResultFalse;
         };
-        self.lock().layout_index = idx;
+        let Some(mut inner) = self.inner.try_lock() else {
+            return kResultFalse;
+        };
+        if inner.active {
+            return kResultFalse;
+        }
+        inner.layout_index = idx;
+        self.layout_index.store(idx, Ordering::Relaxed);
         kResultOk
     }
 
@@ -1021,8 +1117,7 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
     }
 
     unsafe fn getLatencySamples(&self) -> uint32 {
-        let inner = self.lock();
-        inner.state.as_ref().map_or(0, |s| L::latency(s))
+        self.latency.load(Ordering::Relaxed)
     }
 
     unsafe fn setupProcessing(&self, setup: *mut ProcessSetup) -> tresult {
@@ -1035,7 +1130,9 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
             return kResultFalse;
         }
         {
-            let mut inner = self.lock();
+            let Some(mut inner) = self.inner.try_lock() else {
+                return kResultFalse;
+            };
             inner.sample_rate = setup.sampleRate;
             inner.max_samples = setup.maxSamplesPerBlock.max(0) as usize;
             inner.process_mode = map_process_mode(setup.processMode);
@@ -1048,7 +1145,10 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
     }
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
-        self.lock().processing = state != 0;
+        let Some(mut inner) = self.inner.try_lock() else {
+            return kResultFalse;
+        };
+        inner.processing = state != 0;
         kResultOk
     }
 
@@ -1057,11 +1157,7 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
     }
 
     unsafe fn getTailSamples(&self) -> uint32 {
-        let inner = self.lock();
-        let Some(state) = inner.state.as_ref() else {
-            return 0;
-        };
-        L::tail_length(state)
+        self.tail.load(Ordering::Relaxed)
     }
 }
 
@@ -1204,6 +1300,27 @@ impl<L: PluginLogic> IEditControllerTrait for Component<L> {
 // MIDI input helpers
 // ---------------------------------------------------------------------------
 
+/// Silence valid host f32 outputs when ownership or event capacity is exhausted.
+unsafe fn silence_outputs(data: &ProcessData) {
+    if data.symbolicSampleSize != kSample32 as int32 || data.outputs.is_null() {
+        return;
+    }
+    for b in 0..data.numOutputs.max(0) as usize {
+        let bus = unsafe { &mut *data.outputs.add(b) };
+        let channels = unsafe { bus.__field0.channelBuffers32 };
+        if channels.is_null() {
+            continue;
+        }
+        for ch in 0..bus.numChannels.max(0) as usize {
+            let output = unsafe { *channels.add(ch) };
+            if !output.is_null() {
+                unsafe { std::ptr::write_bytes(output, 0, data.numSamples.max(0) as usize) };
+            }
+        }
+        bus.silenceFlags = u64::MAX;
+    }
+}
+
 /// Write one block into host output pointers (main + optional aux, ≤4 ch).
 #[allow(clippy::too_many_arguments)]
 unsafe fn run_process_chunk<L: PluginLogic>(
@@ -1343,6 +1460,26 @@ fn note_to_midi(is_on: bool, channel: i16, pitch: i16, velocity: f32) -> Option<
     } else {
         Some(MidiMessage::note_off(channel, pitch as u8, velocity))
     }
+}
+
+fn fill_note_offs(midi: &mut MidiBuffer) {
+    midi.clear();
+    for channel in 0..16 {
+        for pitch in 0..128 {
+            midi.push(0, MidiMessage::note_off(channel, pitch, 0));
+        }
+    }
+}
+
+/// VST3 has no channel MIDI CC output here. A bounded note-off sweep releases
+/// voices after discarded events without depending on CC120/123 support.
+unsafe fn recover_output_events(events: *mut IEventList, midi: &mut MidiBuffer) {
+    if events.is_null() {
+        return;
+    }
+    fill_note_offs(midi);
+    unsafe { emit_output_events(events, midi) };
+    midi.clear();
 }
 
 /// Push plugin-generated MIDI events to the host's VST3 output event list.
@@ -1586,5 +1723,255 @@ mod tests {
         );
         // Never the all-zero TUID for a non-empty string.
         assert!(tuid_bytes("com.lxaudiolabs.gain").iter().any(|b| *b != 0));
+    }
+}
+
+#[cfg(test)]
+mod realtime_tests {
+    use super::*;
+    use std::alloc::{GlobalAlloc, Layout, System};
+    use std::cell::Cell;
+
+    struct CountingAllocator;
+    thread_local! { static HEAP_OPS: Cell<Option<usize>> = const { Cell::new(None) }; }
+    #[global_allocator]
+    static ALLOCATOR: CountingAllocator = CountingAllocator;
+    fn count_heap() {
+        HEAP_OPS.with(|n| {
+            if let Some(v) = n.get() {
+                n.set(Some(v + 1));
+            }
+        });
+    }
+    unsafe impl GlobalAlloc for CountingAllocator {
+        unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+            count_heap();
+            unsafe { System.alloc(l) }
+        }
+        unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+            count_heap();
+            unsafe { System.dealloc(p, l) }
+        }
+        unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
+            count_heap();
+            unsafe { System.realloc(p, l, n) }
+        }
+    }
+    #[derive(Default)]
+    struct TestParams(AtomicBool, AtomicUsize);
+    impl aura_params::__private::Sealed for TestParams {}
+    impl Params for TestParams {
+        fn param_infos(&self) -> Vec<ParamInfo> {
+            vec![]
+        }
+        fn count(&self) -> usize {
+            0
+        }
+        fn get_normalized(&self, _: u32) -> Option<f64> {
+            None
+        }
+        fn set_normalized(&self, _: u32, _: f64) {}
+        fn get_plain(&self, _: u32) -> Option<f64> {
+            None
+        }
+        fn set_plain(&self, _: u32, _: f64) {}
+        fn format_value(&self, _: u32, _: f64) -> Option<String> {
+            None
+        }
+        fn parse_value(&self, _: u32, _: &str) -> Option<f64> {
+            None
+        }
+        fn snap_smoothers(&self) {}
+        fn set_sample_rate(&self, _: f64) {}
+        fn collect_values(&self) -> (Vec<u32>, Vec<f64>) {
+            (vec![], vec![])
+        }
+        fn restore_values(&self, _: &[(u32, f64)]) {}
+    }
+    struct TestEvents(AtomicUsize);
+    impl Class for TestEvents {
+        type Interfaces = (IEventList,);
+    }
+    impl IEventListTrait for TestEvents {
+        unsafe fn getEventCount(&self) -> int32 {
+            5000
+        }
+        unsafe fn getEvent(&self, _: int32, event: *mut Event) -> tresult {
+            let event = unsafe { &mut *event };
+            *event = unsafe { std::mem::zeroed() };
+            event.r#type = EventTypes_::kNoteOnEvent as u16;
+            event.__field0.noteOn = NoteOnEvent {
+                channel: 0,
+                pitch: 60,
+                tuning: 0.0,
+                velocity: 1.0,
+                length: 0,
+                noteId: -1,
+            };
+            kResultOk
+        }
+        unsafe fn addEvent(&self, event: *mut Event) -> tresult {
+            assert_eq!(
+                unsafe { (*event).r#type },
+                EventTypes_::kNoteOffEvent as u16
+            );
+            self.0.fetch_add(1, Ordering::Relaxed);
+            kResultOk
+        }
+    }
+    struct TestLogic;
+    impl PluginLogic for TestLogic {
+        type Params = TestParams;
+        type DspState = u32;
+        fn info() -> aura_core::PluginInfo {
+            let mut info = aura_core::PluginInfo::new("test", "test", "1", "test");
+            info.accepts_midi_in = true;
+            info.emits_midi = true;
+            info
+        }
+        fn init(_: &TestParams, _: f64) -> u32 {
+            7
+        }
+        fn reset(_: &mut u32, _: &TestParams, _: &AudioConfig) {}
+        fn process(
+            state: &mut u32,
+            params: &TestParams,
+            buffer: &mut AudioBuffer<'_, f32>,
+            ctx: &mut ProcessContext,
+        ) -> aura_core::ProcessStatus {
+            if params.0.load(Ordering::Relaxed) {
+                for _ in 0..5000 {
+                    ctx.midi_out.push(0, MidiMessage::note_on(0, 60, 64));
+                }
+            }
+            params.1.store(
+                ctx.midi
+                    .iter()
+                    .filter(|ev| ev.message.status == MidiStatus::NoteOff)
+                    .count(),
+                Ordering::Relaxed,
+            );
+            *state += 1;
+            for ch in 0..buffer.num_outputs() {
+                buffer.output(ch).fill(0.5);
+            }
+            aura_core::ProcessStatus::Continue
+        }
+        fn latency(s: &u32) -> u32 {
+            *s
+        }
+        fn tail_length(s: &u32) -> u32 {
+            *s + 10
+        }
+    }
+    fn prepared() -> Component<TestLogic> {
+        let c = Component::new();
+        let mut setup: ProcessSetup = unsafe { std::mem::zeroed() };
+        setup.sampleRate = 48_000.0;
+        setup.maxSamplesPerBlock = 64;
+        setup.symbolicSampleSize = kSample32 as int32;
+        unsafe {
+            assert_eq!(c.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(c.setActive(1), kResultOk);
+            assert_eq!(c.setProcessing(1), kResultOk);
+        }
+        c
+    }
+    fn block() -> ProcessData {
+        let mut data: ProcessData = unsafe { std::mem::zeroed() };
+        data.numSamples = 64;
+        data.symbolicSampleSize = kSample32 as int32;
+        data
+    }
+    #[test]
+    fn complete_process_callback_does_not_touch_heap() {
+        let c = prepared();
+        let mut left = [0.0_f32; 64];
+        let mut right = [0.0_f32; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut bus: vst3::Steinberg::Vst::AudioBusBuffers = unsafe { std::mem::zeroed() };
+        bus.numChannels = 2;
+        bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+        let mut data = block();
+        data.numOutputs = 1;
+        data.outputs = &mut bus;
+        HEAP_OPS.with(|n| n.set(Some(0)));
+        let result = unsafe { c.process(&mut data) };
+        let operations = HEAP_OPS.with(|n| n.replace(None).unwrap());
+        assert_eq!(result, kResultOk);
+        assert_eq!(left, [0.5; 64]);
+        assert_eq!(operations, 0, "complete callback allocated or deallocated");
+        unsafe {
+            assert_eq!(c.getLatencySamples(), 8);
+            assert_eq!(c.getTailSamples(), 18);
+        }
+    }
+    #[test]
+    fn overflowing_plugin_output_is_bounded_and_silenced() {
+        let c = prepared();
+        c.params.0.store(true, Ordering::Relaxed);
+        let mut left = [0.0_f32; 64];
+        let mut right = [0.0_f32; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut bus: vst3::Steinberg::Vst::AudioBusBuffers = unsafe { std::mem::zeroed() };
+        bus.numChannels = 2;
+        bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+        let mut data = block();
+        data.numOutputs = 1;
+        data.outputs = &mut bus;
+        HEAP_OPS.with(|n| n.set(Some(0)));
+        let result = unsafe { c.process(&mut data) };
+        let operations = HEAP_OPS.with(|n| n.replace(None).unwrap());
+        assert_eq!(result, kResultFalse);
+        assert_eq!(left, [0.0; 64]);
+        assert_eq!(operations, 0, "complete callback allocated or deallocated");
+        unsafe {
+            assert_eq!(c.getLatencySamples(), 8);
+            assert_eq!(c.getTailSamples(), 18);
+        }
+    }
+    #[test]
+    fn overflowing_host_input_releases_internal_and_external_notes() {
+        let c = prepared();
+        let events = ComWrapper::new(TestEvents(AtomicUsize::new(0)));
+        let interface = events.to_com_ptr::<IEventList>().unwrap();
+        let mut left = [0.0_f32; 64];
+        let mut right = [0.0_f32; 64];
+        let mut channels = [left.as_mut_ptr(), right.as_mut_ptr()];
+        let mut bus: vst3::Steinberg::Vst::AudioBusBuffers = unsafe { std::mem::zeroed() };
+        bus.numChannels = 2;
+        bus.__field0.channelBuffers32 = channels.as_mut_ptr();
+        let mut data = block();
+        data.numOutputs = 1;
+        data.outputs = &mut bus;
+        data.inputEvents = interface.as_ptr();
+        data.outputEvents = interface.as_ptr();
+        HEAP_OPS.with(|n| n.set(Some(0)));
+        let result = unsafe { c.process(&mut data) };
+        let operations = HEAP_OPS.with(|n| n.replace(None).unwrap());
+        assert_eq!(result, kResultFalse);
+        assert_eq!(left, [0.0; 64]);
+        assert_eq!(operations, 0, "complete callback allocated or deallocated");
+        assert_eq!(c.params.1.load(Ordering::Relaxed), 2048);
+        assert_eq!(events.0.load(Ordering::Relaxed), 2048);
+    }
+    #[test]
+    fn contended_process_returns_without_waiting_for_owner() {
+        let c = prepared();
+        let _owner = c.inner.try_lock().unwrap();
+        // Same-thread contention would deadlock with a blocking lock.
+        assert_eq!(unsafe { c.process(&mut block()) }, kResultFalse);
+        unsafe {
+            assert_eq!(c.getLatencySamples(), 7);
+            assert_eq!(c.getTailSamples(), 17);
+            let mut arrangement = 0;
+            assert_eq!(
+                c.getBusArrangement(kOutput as BusDirection, 0, &mut arrangement),
+                kResultOk
+            );
+            assert_eq!(arrangement, vst3::Steinberg::Vst::SpeakerArr::kStereo);
+            assert_eq!(c.setProcessing(0), kResultFalse);
+            assert_eq!(c.setActive(0), kResultFalse);
+        }
     }
 }

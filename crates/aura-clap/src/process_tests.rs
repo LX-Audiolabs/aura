@@ -1,6 +1,77 @@
 use super::*;
 use std::collections::VecDeque;
 
+use std::alloc::{GlobalAlloc, Layout, System};
+use std::cell::Cell;
+
+thread_local! {
+    static ALLOCATIONS: Cell<Option<usize>> = const { Cell::new(None) };
+}
+struct CountingAllocator;
+fn count_allocation() {
+    let _ = ALLOCATIONS.try_with(|count| {
+        if let Some(n) = count.get() {
+            count.set(Some(n + 1));
+        }
+    });
+}
+// SAFETY: All operations preserve System's pointer/layout contract.
+unsafe impl GlobalAlloc for CountingAllocator {
+    unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
+        count_allocation();
+        unsafe { System.alloc(layout) }
+    }
+    unsafe fn dealloc(&self, p: *mut u8, layout: Layout) {
+        count_allocation();
+        unsafe { System.dealloc(p, layout) }
+    }
+}
+#[global_allocator]
+static ALLOCATOR: CountingAllocator = CountingAllocator;
+
+fn counted<R>(body: impl FnOnce() -> R) -> (R, usize) {
+    ALLOCATIONS.with(|n| n.set(Some(0)));
+    let result = body();
+    let count = ALLOCATIONS.with(|n| n.replace(None).unwrap());
+    (result, count)
+}
+
+#[test]
+fn rejected_gui_events_retry_in_order_without_allocator() {
+    unsafe extern "C" fn reject(_: *const clap_output_events, _: *const clap_event_header) -> bool {
+        false
+    }
+    unsafe extern "C" fn accept(
+        list: *const clap_output_events,
+        event: *const clap_event_header,
+    ) -> bool {
+        let out = unsafe { &mut *((*list).ctx.cast::<Vec<u16>>()) };
+        out.push(unsafe { (*event).type_ });
+        true
+    }
+    let queue = ParamEventQueue::default();
+    queue.push(ParamEvent::GestureBegin(1));
+    queue.push(ParamEvent::Value { id: 1, plain: 0.75 });
+    queue.push(ParamEvent::GestureEnd(1));
+    let mut accepted: Vec<u16> = Vec::with_capacity(3);
+    let mut out = clap_output_events {
+        ctx: (&raw mut accepted).cast(),
+        try_push: Some(reject),
+    };
+    let ((), allocations) = counted(|| unsafe { emit_param_events(&queue, &out) });
+    out.try_push = Some(accept);
+    unsafe { emit_param_events(&queue, &out) };
+    assert_eq!(
+        accepted,
+        [
+            CLAP_EVENT_PARAM_GESTURE_BEGIN,
+            CLAP_EVENT_PARAM_VALUE,
+            CLAP_EVENT_PARAM_GESTURE_END
+        ]
+    );
+    assert_eq!(allocations, 0);
+}
+
 #[derive(Default)]
 struct TestParams;
 
@@ -142,7 +213,7 @@ fn process_status(statuses: &[ProcessStatus]) -> clap_process_status {
         assert!(plugin_start_processing::<StatusPlugin>(plugin));
         Instance::<StatusPlugin>::from_plugin(plugin).unwrap().state =
             Some(statuses.iter().copied().collect());
-        let result = plugin_process::<StatusPlugin>(plugin, &block);
+        let (result, allocations) = counted(|| plugin_process::<StatusPlugin>(plugin, &block));
         let remaining = Instance::<StatusPlugin>::from_plugin(plugin)
             .unwrap()
             .state
@@ -152,6 +223,7 @@ fn process_status(statuses: &[ProcessStatus]) -> clap_process_status {
         plugin_stop_processing::<StatusPlugin>(plugin);
         plugin_deactivate::<StatusPlugin>(plugin);
         plugin_destroy::<StatusPlugin>(plugin);
+        assert_eq!(allocations, 0, "CLAP callback used allocator");
         let expected_remaining = statuses
             .iter()
             .position(|s| *s == ProcessStatus::Error)
@@ -195,4 +267,382 @@ fn process_enables_denormal_mode_and_restores_host_environment() {
     unsafe { std::arch::x86_64::_mm_setcsr(saved) };
     assert_eq!(result, CLAP_PROCESS_CONTINUE);
     assert_eq!(restored, saved & !0x8040);
+}
+
+#[test]
+fn dense_automation_does_not_grow_callback_scratch() {
+    let statuses = vec![ProcessStatus::Continue; 300];
+    assert_eq!(process_status(&statuses), CLAP_PROCESS_CONTINUE);
+}
+
+struct FloodPlugin;
+impl PluginLogic for FloodPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo {
+            emits_midi: true,
+            ..StatusPlugin::info()
+        }
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        for _ in 0..=MAX_NOTE_EVENTS {
+            ctx.midi_out.push(0, MidiMessage::note_on(0, 60, 100));
+        }
+        ProcessStatus::Continue
+    }
+}
+
+#[test]
+fn output_overflow_reports_error_without_heap_growth() {
+    unsafe {
+        let plugin =
+            factory_create_plugin::<FloodPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<FloodPlugin>(plugin));
+        assert!(plugin_activate::<FloodPlugin>(plugin, 48_000.0, 1, 64));
+        let block = clap_process {
+            steady_time: -1,
+            frames_count: 64,
+            transport: ptr::null(),
+            audio_inputs: ptr::null(),
+            audio_outputs: ptr::null_mut(),
+            audio_inputs_count: 0,
+            audio_outputs_count: 0,
+            in_events: ptr::null(),
+            out_events: ptr::null(),
+        };
+        let (status, allocations) = counted(|| plugin_process::<FloodPlugin>(plugin, &block));
+        plugin_deactivate::<FloodPlugin>(plugin);
+        plugin_destroy::<FloodPlugin>(plugin);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(allocations, 0);
+    }
+}
+
+#[derive(Default)]
+struct ProbeState {
+    notes: usize,
+    wildcard_choke: bool,
+    last_off: bool,
+    recovery_ccs: usize,
+    recovery_ump: usize,
+    sleep: bool,
+}
+struct ProbePlugin;
+impl PluginLogic for ProbePlugin {
+    type Params = TestParams;
+    type DspState = ProbeState;
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo {
+            accepts_midi_in: true,
+            emits_midi: true,
+            ..StatusPlugin::info()
+        }
+    }
+    fn init(_: &TestParams, _: f64) -> ProbeState {
+        ProbeState::default()
+    }
+    fn reset(_: &mut ProbeState, _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        state: &mut ProbeState,
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        state.notes = ctx.notes.len();
+        state.wildcard_choke = ctx.notes.iter().any(|event| {
+            event.kind == NoteEventKind::Choke
+                && event.note_id == -1
+                && event.port_index == -1
+                && event.channel == -1
+                && event.key == -1
+        });
+        state.last_off = ctx.notes.iter().last().is_some_and(|event| {
+            matches!(event.kind, NoteEventKind::Off { .. }) && event.sample_offset == 63
+        });
+        state.recovery_ccs = ctx
+            .midi
+            .iter()
+            .filter(|event| {
+                event.message.status == aura_core::MidiStatus::ControlChange
+                    && [120, 123].contains(&event.message.data1)
+            })
+            .count();
+        state.recovery_ump = ctx
+            .ump
+            .iter()
+            .filter(|event| {
+                event.packet.to_midi1().is_some_and(|message| {
+                    message.status == aura_core::MidiStatus::ControlChange
+                        && [120, 123].contains(&message.data1)
+                })
+            })
+            .count();
+        if state.sleep {
+            ProcessStatus::Sleep
+        } else {
+            ProcessStatus::Continue
+        }
+    }
+}
+
+unsafe fn probe_plugin() -> *const clap_plugin {
+    unsafe {
+        let plugin =
+            factory_create_plugin::<ProbePlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(plugin_init::<ProbePlugin>(plugin));
+        assert!(plugin_activate::<ProbePlugin>(plugin, 48000.0, 1, 64));
+        assert!(plugin_start_processing::<ProbePlugin>(plugin));
+        plugin
+    }
+}
+unsafe fn destroy_probe(plugin: *const clap_plugin) {
+    unsafe {
+        plugin_stop_processing::<ProbePlugin>(plugin);
+        plugin_deactivate::<ProbePlugin>(plugin);
+        plugin_destroy::<ProbePlugin>(plugin);
+    }
+}
+fn event_block(input: *const clap_input_events, output: *const clap_output_events) -> clap_process {
+    clap_process {
+        steady_time: -1,
+        frames_count: 64,
+        transport: ptr::null(),
+        audio_inputs: ptr::null(),
+        audio_outputs: ptr::null_mut(),
+        audio_inputs_count: 0,
+        audio_outputs_count: 0,
+        in_events: input,
+        out_events: output,
+    }
+}
+
+#[test]
+fn excessive_host_input_reports_error_and_releases_internal_and_external_notes_without_heap() {
+    unsafe extern "C" fn size(_: *const clap_input_events) -> u32 {
+        8193
+    }
+    unsafe extern "C" fn get(_: *const clap_input_events, _: u32) -> *const clap_event_header {
+        ptr::null()
+    }
+    unsafe extern "C" fn output(
+        list: *const clap_output_events,
+        header: *const clap_event_header,
+    ) -> bool {
+        if unsafe { (*header).type_ } == CLAP_EVENT_NOTE_CHOKE {
+            let event = unsafe { &*header.cast::<clap_event_note>() };
+            if event.note_id == -1 && event.channel == -1 && event.key == -1 {
+                unsafe {
+                    *(*list).ctx.cast::<bool>() = true;
+                }
+            }
+        }
+        true
+    }
+    let input = clap_input_events {
+        ctx: ptr::null_mut(),
+        size: Some(size),
+        get: Some(get),
+    };
+    let mut external_choke = false;
+    let output = clap_output_events {
+        ctx: (&raw mut external_choke).cast(),
+        try_push: Some(output),
+    };
+    unsafe {
+        let plugin = probe_plugin();
+        let (status, heap) =
+            counted(|| plugin_process::<ProbePlugin>(plugin, &event_block(&input, &output)));
+        let state = Instance::<ProbePlugin>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .as_ref()
+            .unwrap();
+        assert!(state.wildcard_choke);
+        assert_eq!(state.recovery_ccs, 32);
+        assert_eq!(state.recovery_ump, 32);
+        assert!(external_choke);
+        assert_eq!(status, CLAP_PROCESS_ERROR);
+        assert_eq!(heap, 0);
+        destroy_probe(plugin);
+    }
+}
+
+struct ParamTrace {
+    accepted: Vec<ParamEvent>,
+    allowance: usize,
+}
+unsafe extern "C" fn trace_params(
+    list: *const clap_output_events,
+    header: *const clap_event_header,
+) -> bool {
+    let trace = unsafe { &mut *(*list).ctx.cast::<ParamTrace>() };
+    if trace.allowance == 0 {
+        return false;
+    }
+    trace.allowance -= 1;
+    let event = match unsafe { (*header).type_ } {
+        CLAP_EVENT_PARAM_GESTURE_BEGIN => ParamEvent::GestureBegin(unsafe {
+            (*header.cast::<clap_event_param_gesture>()).param_id
+        }),
+        CLAP_EVENT_PARAM_GESTURE_END => {
+            ParamEvent::GestureEnd(unsafe { (*header.cast::<clap_event_param_gesture>()).param_id })
+        }
+        CLAP_EVENT_PARAM_VALUE => {
+            let value = unsafe { &*header.cast::<clap_event_param_value>() };
+            ParamEvent::Value {
+                id: value.param_id,
+                plain: value.value,
+            }
+        }
+        _ => return true,
+    };
+    trace.accepted.push(event);
+    true
+}
+
+#[test]
+fn saturated_gui_fifo_retries_and_delivers_latest_value_and_gesture_end_without_heap() {
+    let queue = ParamEventQueue::with_params([1]);
+    queue.push(ParamEvent::GestureBegin(1));
+    for value in 0..=5000 {
+        queue.push(ParamEvent::Value {
+            id: 1,
+            plain: f64::from(value),
+        });
+    }
+    queue.push(ParamEvent::GestureEnd(1));
+    let mut trace = ParamTrace {
+        accepted: Vec::with_capacity(4100),
+        allowance: 1,
+    };
+    let output = clap_output_events {
+        ctx: (&raw mut trace).cast(),
+        try_push: Some(trace_params),
+    };
+    let ((), heap) = counted(|| unsafe { emit_param_events(&queue, &output) });
+    assert_eq!(heap, 0);
+    assert_eq!(trace.accepted, [ParamEvent::GestureBegin(1)]);
+    assert!(queue.has_pending());
+    // Exhaust FIFO, then reject the coalesced value, exercising both retry paths.
+    trace.allowance = 4095;
+    let ((), heap) = counted(|| unsafe { emit_param_events(&queue, &output) });
+    assert_eq!(heap, 0);
+    assert!(queue.has_pending());
+    trace.allowance = usize::MAX;
+    let ((), heap) = counted(|| unsafe { emit_param_events(&queue, &output) });
+    assert_eq!(heap, 0);
+    assert!(!queue.has_pending());
+    assert_eq!(
+        &trace.accepted[trace.accepted.len() - 2..],
+        &[
+            ParamEvent::Value {
+                id: 1,
+                plain: 5000.0
+            },
+            ParamEvent::GestureEnd(1)
+        ]
+    );
+    assert_eq!(
+        trace
+            .accepted
+            .iter()
+            .filter(|event| matches!(event, ParamEvent::GestureBegin(_)))
+            .count(),
+        1
+    );
+    assert_eq!(
+        trace
+            .accepted
+            .iter()
+            .filter(|event| matches!(event, ParamEvent::GestureEnd(_)))
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn sleeping_plugin_with_rejected_gui_event_remains_awake_without_heap() {
+    unsafe extern "C" fn reject(_: *const clap_output_events, _: *const clap_event_header) -> bool {
+        false
+    }
+    let output = clap_output_events {
+        ctx: ptr::null_mut(),
+        try_push: Some(reject),
+    };
+    unsafe {
+        let plugin = probe_plugin();
+        let inst = Instance::<ProbePlugin>::from_plugin(plugin).unwrap();
+        inst.state.as_mut().unwrap().sleep = true;
+        inst.param_events.push(ParamEvent::GestureBegin(1));
+        let (status, heap) =
+            counted(|| plugin_process::<ProbePlugin>(plugin, &event_block(ptr::null(), &output)));
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        assert_eq!(heap, 0);
+        assert!(
+            Instance::<ProbePlugin>::from_plugin(plugin)
+                .unwrap()
+                .param_events
+                .has_pending()
+        );
+        destroy_probe(plugin);
+    }
+}
+
+#[test]
+fn midi2_fallback_retains_note_off_at_end_of_8192_events_without_heap() {
+    unsafe extern "C" fn size(list: *const clap_input_events) -> u32 {
+        unsafe { &*(*list).ctx.cast::<Vec<clap_event_midi2>>() }.len() as u32
+    }
+    unsafe extern "C" fn get(
+        list: *const clap_input_events,
+        index: u32,
+    ) -> *const clap_event_header {
+        let events = unsafe { &*(*list).ctx.cast::<Vec<clap_event_midi2>>() };
+        &events[index as usize].header
+    }
+    let mut events: Vec<_> = (0..8192)
+        .map(|index| clap_event_midi2 {
+            header: clap_event_header {
+                size: size_of::<clap_event_midi2>() as u32,
+                time: if index == 8191 { 63 } else { 0 },
+                space_id: CLAP_CORE_EVENT_SPACE_ID,
+                type_: CLAP_EVENT_MIDI2,
+                flags: 0,
+            },
+            port_index: 0,
+            data: if index == 8191 {
+                Ump::midi2_note_off(0, 0, 60, 0).words()
+            } else {
+                Ump::midi2_note_on(0, 0, 60, 65535).words()
+            },
+        })
+        .collect();
+    let input = clap_input_events {
+        ctx: (&raw mut events).cast(),
+        size: Some(size),
+        get: Some(get),
+    };
+    unsafe {
+        let plugin = probe_plugin();
+        let (status, heap) =
+            counted(|| plugin_process::<ProbePlugin>(plugin, &event_block(&input, ptr::null())));
+        let state = Instance::<ProbePlugin>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .as_ref()
+            .unwrap();
+        assert_eq!(state.notes, 8192);
+        assert!(state.last_off);
+        assert_eq!(status, CLAP_PROCESS_CONTINUE);
+        assert_eq!(heap, 0);
+        destroy_probe(plugin);
+    }
 }

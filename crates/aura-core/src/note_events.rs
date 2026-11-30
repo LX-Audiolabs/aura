@@ -193,26 +193,64 @@ impl NoteEvent {
 }
 
 /// Ordered note events for one audio block (same insert rules as MIDI).
-#[derive(Clone, Debug, Default)]
+#[derive(Debug, Default)]
 pub struct NoteBuffer {
     events: Vec<NoteEvent>,
+    limit: Option<usize>,
+    overflowed: bool,
+}
+
+impl Clone for NoteBuffer {
+    fn clone(&self) -> Self {
+        let mut events = Vec::with_capacity(self.limit.unwrap_or(self.events.len()));
+        events.extend_from_slice(&self.events);
+        Self {
+            events,
+            limit: self.limit,
+            overflowed: self.overflowed,
+        }
+    }
 }
 
 impl NoteBuffer {
     #[must_use]
     pub const fn new() -> Self {
-        Self { events: Vec::new() }
+        Self {
+            events: Vec::new(),
+            limit: None,
+            overflowed: false,
+        }
     }
 
     #[must_use]
     pub fn with_capacity(cap: usize) -> Self {
         Self {
             events: Vec::with_capacity(cap),
+            limit: None,
+            overflowed: false,
         }
     }
 
     pub fn clear(&mut self) {
         self.events.clear();
+        self.overflowed = false;
+    }
+
+    /// Prepare a maximum event count. May allocate; call outside the audio callback.
+    /// Existing events beyond the limit are discarded and reported as overflow.
+    pub fn set_limit(&mut self, limit: usize) {
+        if self.events.len() > limit {
+            self.events.truncate(limit);
+            self.overflowed = true;
+        }
+        self.events.reserve(limit.saturating_sub(self.events.len()));
+        self.limit = Some(limit);
+    }
+
+    /// Whether an event was dropped since the last [`Self::clear`].
+    #[must_use]
+    pub fn overflowed(&self) -> bool {
+        self.overflowed
     }
 
     pub fn reserve(&mut self, additional: usize) {
@@ -230,16 +268,30 @@ impl NoteBuffer {
     }
 
     pub fn push(&mut self, ev: NoteEvent) {
-        let off = ev.sample_offset;
-        match self.events.binary_search_by_key(&off, |e| e.sample_offset) {
-            Ok(mut i) => {
-                while i < self.events.len() && self.events[i].sample_offset == off {
-                    i += 1;
-                }
-                self.events.insert(i, ev);
-            }
-            Err(i) => self.events.insert(i, ev),
+        self.try_push(ev);
+    }
+
+    /// Insert an event, returning false on overflow in bounded mode.
+    /// After [`Self::set_limit`], insertion never allocates.
+    pub fn try_push(&mut self, ev: NoteEvent) -> bool {
+        if self.limit.is_some_and(|limit| self.events.len() >= limit) {
+            self.overflowed = true;
+            return false;
         }
+        let off = ev.sample_offset;
+        if self
+            .events
+            .last()
+            .is_none_or(|last| last.sample_offset <= off)
+        {
+            self.events.push(ev);
+        } else {
+            let index = self
+                .events
+                .partition_point(|event| event.sample_offset <= off);
+            self.events.insert(index, ev);
+        }
+        true
     }
 
     pub fn iter(&self) -> impl Iterator<Item = NoteEvent> + '_ {
@@ -247,10 +299,13 @@ impl NoteBuffer {
     }
 
     pub fn iter_range(&self, start: u32, end: u32) -> impl Iterator<Item = NoteEvent> + '_ {
-        self.events
-            .iter()
-            .copied()
-            .filter(move |e| e.sample_offset >= start && e.sample_offset < end)
+        let first = self
+            .events
+            .partition_point(|event| event.sample_offset < start);
+        let last = self
+            .events
+            .partition_point(|event| event.sample_offset < end.max(start));
+        self.events[first..last].iter().copied()
     }
 
     #[must_use]
@@ -265,7 +320,7 @@ impl NoteBuffer {
         self.clear();
         for mut ev in src.iter_range(start, end) {
             ev.sample_offset = ev.sample_offset.saturating_sub(start);
-            self.events.push(ev);
+            self.push(ev);
         }
     }
 
@@ -504,6 +559,88 @@ pub fn route_param_value(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn note_ranges_preserve_fifo_and_half_open_boundaries() {
+        let mut notes = NoteBuffer::new();
+        for (offset, id) in [(0, 1), (5, 2), (5, 3), (10, 4), (u32::MAX, 5)] {
+            notes.push(NoteEvent::on(offset, id, 60, 1.0));
+        }
+        for (start, end, expected) in [
+            (0, 5, vec![1]),
+            (5, 10, vec![2, 3]),
+            (6, 11, vec![4]),
+            (5, 5, vec![]),
+            (10, 5, vec![]),
+            (u32::MAX, 0, vec![]),
+            (u32::MAX, u32::MAX, vec![]),
+            (11, u32::MAX, vec![]),
+        ] {
+            assert_eq!(
+                notes
+                    .iter_range(start, end)
+                    .map(|event| event.note_id)
+                    .collect::<Vec<_>>(),
+                expected
+            );
+        }
+        assert_eq!(NoteBuffer::new().iter_range(5, 0).count(), 0);
+        assert_eq!(NoteBuffer::new().iter_range(0, 5).count(), 0);
+    }
+
+    #[test]
+    fn bounded_note_clone_retains_storage_and_zero_limit_rejects() {
+        let mut notes = NoteBuffer::new();
+        notes.set_limit(4);
+        let mut notes = notes.clone();
+        let capacity = notes.events.capacity();
+        for offset in 0..4 {
+            notes.push(NoteEvent::on(offset, 1, 60, 1.0));
+        }
+        assert_eq!(notes.len(), 4);
+        assert_eq!(notes.events.capacity(), capacity);
+        notes.set_limit(0);
+        assert!(notes.is_empty());
+        assert!(notes.overflowed());
+        notes.clear();
+        assert!(!notes.try_push(NoteEvent::on(0, 1, 60, 1.0)));
+    }
+
+    #[test]
+    fn bounded_notes_preserve_capacity_fifo_and_report_overflow() {
+        let mut notes = NoteBuffer::new();
+        notes.set_limit(4);
+        let capacity = notes.events.capacity();
+        for (offset, id) in [(8, 1), (8, 2), (0, 3), (8, 4)] {
+            assert!(notes.try_push(NoteEvent::on(offset, id, 60, 1.0)));
+        }
+        assert!(!notes.overflowed());
+        assert!(!notes.try_push(NoteEvent::off(9, 1, 60, 0.0)));
+        assert!(notes.overflowed());
+        assert_eq!(notes.events.capacity(), capacity);
+        assert_eq!(
+            notes.iter().map(|e| e.note_id).collect::<Vec<_>>(),
+            vec![3, 1, 2, 4]
+        );
+        notes.clear();
+        assert!(!notes.overflowed());
+        assert!(notes.try_push(NoteEvent::off(0, 1, 60, 0.0)));
+    }
+
+    #[test]
+    fn bounded_note_copy_does_not_grow() {
+        let mut source = NoteBuffer::new();
+        source.push(NoteEvent::on(2, 1, 60, 1.0));
+        source.push(NoteEvent::off(4, 1, 60, 0.0));
+        let mut dest = NoteBuffer::new();
+        dest.set_limit(1);
+        let capacity = dest.events.capacity();
+        dest.copy_range_rebased(&source, 2, 5);
+        assert_eq!(dest.len(), 1);
+        assert_eq!(dest.as_slice()[0].sample_offset, 0);
+        assert!(dest.overflowed());
+        assert_eq!(dest.events.capacity(), capacity);
+    }
 
     #[test]
     fn poly_mod_does_not_enter_timed_params() {

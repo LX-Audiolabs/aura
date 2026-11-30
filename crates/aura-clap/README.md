@@ -104,6 +104,22 @@ Products can override generated pages with `PluginLogic::remote_control_pages() 
 counts and limitations: [support matrix](../../CLAP-SUPPORT.md#verification-and-host-evidence).
 The earlier four-plugin report dated 2026-08-11 is historical evidence only.
 
+### Realtime bounds
+
+The callback accepts at most 8192 host events per block. More events trigger
+note-release recovery and `CLAP_PROCESS_ERROR`. MIDI, UMP and native note output
+buffers each hold 4096 events; output overflow also recovers and reports an error.
+Recovery output remains subject to host buffer capacity.
+
+GUI automation uses a 4096-event FIFO. Rejected host events retry in order and
+keep processing awake. FIFO saturation switches the instance to coalesced updates
+for its registered parameters, preserving the latest value and final gesture
+state. This mode lasts until the instance is destroyed.
+
+Callback allocation tests cover framework glue. Plugin DSP and host callbacks
+must also honor the realtime contract. Panic containment does not make Rust's
+panic hook or unwinding realtime-safe.
+
 ---
 
 ## Outstanding (CLAP) — do not forget

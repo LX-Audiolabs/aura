@@ -7,6 +7,31 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Removed callback allocations for disabled tuning and cached CLAP/VST3 bus
+  layouts and CLAP/LV2 parameter metadata outside audio processing.
+- Replaced the VST3 runtime mutex with nonblocking exclusive ownership. Concurrent
+  runtime access fails immediately; latency and tail queries read atomic caches.
+- CLAP GUI automation now drains without locking or freeing memory. Rejected host
+  events retry in order. After FIFO saturation, registered parameters coalesce
+  to their latest value and balanced gesture state for the queue's lifetime.
+- Bounded wrapper MIDI, UMP and note buffers. Overflow uses note-release recovery
+  instead of growing storage or forwarding incomplete note streams. Recovery
+  output is subject to host output capacity. Standalone buffers remain unbounded
+  unless callers opt in with `set_limit`.
+- LV2 processes blocks above 8192 frames in bounded chunks with rebased MIDI
+  events and preserved output timestamps. Sorted event insertion uses an append
+  path; CLAP automation visits only events at the current split boundary.
+- Audio callback panic fences record failures without additional stderr logging.
+  Rust panic hooks and unwinding remain outside the realtime guarantee.
+
+### Tests
+
+- Added allocator counters around complete CLAP, VST3 and LV2 callbacks, plus
+  regression coverage for output rejection, event saturation, runtime contention
+  and LV2 blocks larger than the prepared scratch buffer.
+
 ## [0.15.0] - 2026-11-28
 
 ### Migration from 0.14.x

@@ -60,7 +60,7 @@ use aura_core::info::PluginInfo;
 use aura_core::{
     AudioBuffer, AudioConfig, BusLayout, MidiBuffer, MidiMessage, MidiStatus, NoteBuffer,
     PluginLogic, ProcessContext, ProcessMode, StateContext, UmpBuffer, append_midi_as_ump,
-    append_notes_as_midi, append_ump_as_midi, host_callback, host_callback_with, layout_at,
+    append_notes_as_midi, append_ump_as_midi, host_callback_with, layout_at,
 };
 use aura_params::Params;
 use lv2_sys::{
@@ -148,6 +148,7 @@ fn audio_port_count(layout: BusLayout) -> usize {
 
 struct Instance<L: PluginLogic> {
     params: Arc<L::Params>,
+    param_infos: Vec<aura_params::ParamInfo>,
     state: Option<L::DspState>,
     sample_rate: f64,
     /// Audio + control port data locations (host-owned).
@@ -170,6 +171,7 @@ struct Instance<L: PluginLogic> {
 
 /// Audio-thread working set. Reserved in `activate`.
 struct ProcessScratch {
+    input_midi: MidiBuffer,
     midi: MidiBuffer,
     midi_out: MidiBuffer,
     notes_out: NoteBuffer,
@@ -180,12 +182,13 @@ struct ProcessScratch {
 
 const MAX_AUDIO_CH: usize = 8;
 const MAX_MIDI_EVENTS: usize = 4096;
-/// LV2 has no host max-block; reserve a generous default and grow once if needed.
+/// LV2 has no host max-block; split larger blocks to keep scratch bounded.
 const LV2_SCRATCH_FRAMES: usize = 8192;
 
 impl ProcessScratch {
     fn new() -> Self {
         Self {
+            input_midi: MidiBuffer::new(),
             midi: MidiBuffer::new(),
             midi_out: MidiBuffer::new(),
             notes_out: NoteBuffer::new(),
@@ -196,11 +199,12 @@ impl ProcessScratch {
     }
 
     fn prepare(&mut self, max_frames: usize) {
-        self.midi.reserve(MAX_MIDI_EVENTS + 128);
-        self.midi_out.reserve(256);
-        self.notes_out.reserve(256);
-        self.ump.reserve(MAX_MIDI_EVENTS);
-        self.ump_out.reserve(256);
+        self.input_midi.set_limit(MAX_MIDI_EVENTS + 128);
+        self.midi.set_limit(MAX_MIDI_EVENTS + 128);
+        self.midi_out.set_limit(MAX_MIDI_EVENTS + 128);
+        self.notes_out.set_limit(MAX_MIDI_EVENTS + 128);
+        self.ump.set_limit(MAX_MIDI_EVENTS);
+        self.ump_out.set_limit(MAX_MIDI_EVENTS);
         if self.silence.len() < max_frames {
             self.silence.resize(max_frames, 0.0);
         }
@@ -213,13 +217,6 @@ impl<L: PluginLogic> Instance<L> {
             return None;
         }
         Some(unsafe { &mut *(handle as *mut Self) })
-    }
-
-    fn n_ports() -> usize {
-        audio_port_count(static_layout::<L>())
-            + param_list::<L>().len()
-            + usize::from(L::info().accepts_midi_in)
-            + usize::from(L::info().emits_midi)
     }
 }
 
@@ -261,7 +258,12 @@ unsafe extern "C" fn instantiate<L: PluginLogic>(
     let params = Arc::new(L::Params::default());
     params.set_sample_rate(sample_rate);
     let layout = static_layout::<L>();
-    let n = Instance::<L>::n_ports();
+    let param_infos = param_list::<L>();
+    let info = L::info();
+    let n = audio_port_count(layout)
+        + param_infos.len()
+        + usize::from(info.accepts_midi_in)
+        + usize::from(info.emits_midi);
     let ctrl0 = audio_port_count(layout) as u32;
     let mut map_ptr: Option<*const LV2_URID_Map> = None;
     if !features.is_null() {
@@ -286,11 +288,10 @@ unsafe extern "C" fn instantiate<L: PluginLogic>(
         .and_then(|m| unsafe { map_state_urids(m, &L::info()) })
         .unwrap_or((0, 0));
 
-    let info = L::info();
     // MIDI atom ports sit after controls — audio/control indices unchanged.
     let mut midi_in_port = None;
     let mut midi_out_port = None;
-    let mut next_midi = audio_port_count(layout) + param_list::<L>().len();
+    let mut next_midi = audio_port_count(layout) + param_infos.len();
     if info.accepts_midi_in {
         midi_in_port = Some(next_midi as u32);
         next_midi += 1;
@@ -310,6 +311,7 @@ unsafe extern "C" fn instantiate<L: PluginLogic>(
 
     let inst = Box::new(Instance::<L> {
         params,
+        param_infos,
         state: None,
         sample_rate,
         ports: vec![ptr::null_mut(); n],
@@ -391,25 +393,24 @@ unsafe extern "C" fn cleanup<L: PluginLogic>(instance: LV2_Handle) {
     }
 }
 
+#[allow(clippy::too_many_lines)]
 unsafe extern "C" fn run<L: PluginLogic>(instance: LV2_Handle, sample_count: u32) {
-    host_callback("LV2", "run", || {
+    aura_core::host_fence::realtime_callback_with((), || {
         let _denormals = aura_core::process::FtzDazGuard::new();
         let Some(inst) = Instance::<L>::from_handle(instance) else {
             return;
         };
         let n = sample_count as usize;
         if n == 0 {
+            initialize_midi_output(inst);
             return;
         }
-        if n > inst.scratch.silence.len() {
-            // Host used a larger block than activate reserved — grow once.
-            inst.scratch.prepare(n);
-        }
-
-        // Control ports → params (plain floats).
-        let infos = param_list::<L>();
+        // Atom input/output ports may alias; snapshot the whole block first.
+        inst.scratch.input_midi.clear();
+        read_midi(inst, n);
+        let midi_capacity = initialize_midi_output(inst);
         let ctrl0 = inst.ctrl0;
-        for (i, meta) in infos.iter().enumerate() {
+        for (i, meta) in inst.param_infos.iter().enumerate() {
             let port = ctrl0 + i as u32;
             let ptr = inst
                 .ports
@@ -422,16 +423,6 @@ unsafe extern "C" fn run<L: PluginLogic>(instance: LV2_Handle, sample_count: u32
             }
         }
 
-        inst.scratch.midi.clear();
-        inst.scratch.midi_out.clear();
-        inst.scratch.notes_out.clear();
-        inst.scratch.ump.clear();
-        inst.scratch.ump_out.clear();
-        read_midi(inst, n);
-        {
-            let scratch = &mut inst.scratch;
-            append_midi_as_ump(&mut scratch.ump, &scratch.midi);
-        }
         if inst.state.is_none() {
             return;
         }
@@ -444,14 +435,6 @@ unsafe extern "C" fn run<L: PluginLogic>(instance: LV2_Handle, sample_count: u32
         if out_ch == 0 || out_ch > MAX_AUDIO_CH || total_in_ch > MAX_AUDIO_CH {
             return;
         }
-
-        // Distinct fields; raw slice so we can also mut-borrow `state`.
-        let silence = unsafe { std::slice::from_raw_parts(inst.scratch.silence.as_ptr(), n) };
-        let mut in_store = [&[] as &[f32]; MAX_AUDIO_CH];
-        for (i, dest) in in_store.iter_mut().enumerate().take(total_in_ch) {
-            *dest = port_audio(inst.ports.get(i).copied(), n).unwrap_or(silence);
-        }
-        let in_refs = &in_store[..total_in_ch];
 
         let mut out_ptrs = [ptr::null_mut::<f32>(); MAX_AUDIO_CH];
         for (i, dest) in out_ptrs.iter_mut().take(out_ch).enumerate() {
@@ -467,39 +450,66 @@ unsafe extern "C" fn run<L: PluginLogic>(instance: LV2_Handle, sample_count: u32
             return;
         }
 
-        let dsp = inst.state.as_mut().expect("checked is_none above");
-        let mut ctx = ProcessContext::new(inst.sample_rate, n)
-            .with_process_mode(ProcessMode::Realtime)
-            .with_midi(std::mem::take(&mut inst.scratch.midi))
-            .with_midi_out(std::mem::take(&mut inst.scratch.midi_out))
-            .with_notes_out(std::mem::take(&mut inst.scratch.notes_out))
-            .with_ump(std::mem::take(&mut inst.scratch.ump))
-            .with_ump_out(std::mem::take(&mut inst.scratch.ump_out));
-        let _ = unsafe {
-            run_process_chunk::<L>(
-                dsp,
-                &inst.params,
-                in_refs,
-                out_ptrs,
-                out_ch,
-                main_out_ch,
-                n,
-                in_ch,
-                sidechain_ch,
-                &mut ctx,
-            )
-        };
-        inst.scratch.midi = std::mem::take(&mut ctx.midi);
-        append_ump_as_midi(&mut ctx.midi_out, &ctx.ump_out);
-        append_notes_as_midi(&mut ctx.midi_out, &ctx.notes_out);
-        write_midi(inst, n, &ctx.midi_out);
-        inst.scratch.midi_out = std::mem::take(&mut ctx.midi_out);
-        inst.scratch.midi_out.clear();
-        inst.scratch.notes_out = std::mem::take(&mut ctx.notes_out);
-        inst.scratch.notes_out.clear();
-        inst.scratch.ump = std::mem::take(&mut ctx.ump);
-        inst.scratch.ump_out = std::mem::take(&mut ctx.ump_out);
-        inst.scratch.ump_out.clear();
+        for start in (0..n).step_by(LV2_SCRATCH_FRAMES) {
+            let frames = (n - start).min(LV2_SCRATCH_FRAMES);
+            inst.scratch.ump.clear();
+            inst.scratch.midi.copy_range_rebased(
+                &inst.scratch.input_midi,
+                start as u32,
+                (start + frames) as u32,
+            );
+            {
+                let scratch = &mut inst.scratch;
+                append_midi_as_ump(&mut scratch.ump, &scratch.midi);
+            }
+            // Scratch and host channel storage remain valid throughout this chunk.
+            let silence =
+                unsafe { std::slice::from_raw_parts(inst.scratch.silence.as_ptr(), frames) };
+            let mut in_store = [&[] as &[f32]; MAX_AUDIO_CH];
+            for (i, dest) in in_store.iter_mut().enumerate().take(total_in_ch) {
+                *dest = port_audio(inst.ports.get(i).copied(), start, frames).unwrap_or(silence);
+            }
+            let mut chunk_out = out_ptrs;
+            for dest in chunk_out.iter_mut().take(out_ch) {
+                *dest = unsafe { dest.add(start) };
+            }
+            let dsp = inst.state.as_mut().expect("checked is_none above");
+            let mut ctx = ProcessContext::new(inst.sample_rate, frames)
+                .with_process_mode(ProcessMode::Realtime)
+                .with_midi(std::mem::take(&mut inst.scratch.midi))
+                .with_midi_out(std::mem::take(&mut inst.scratch.midi_out))
+                .with_notes_out(std::mem::take(&mut inst.scratch.notes_out))
+                .with_ump(std::mem::take(&mut inst.scratch.ump))
+                .with_ump_out(std::mem::take(&mut inst.scratch.ump_out));
+            let _ = unsafe {
+                run_process_chunk::<L>(
+                    dsp,
+                    &inst.params,
+                    &in_store[..total_in_ch],
+                    chunk_out,
+                    out_ch,
+                    main_out_ch,
+                    frames,
+                    in_ch,
+                    sidechain_ch,
+                    &mut ctx,
+                )
+            };
+            inst.scratch.midi = std::mem::take(&mut ctx.midi);
+            append_ump_as_midi(&mut ctx.midi_out, &ctx.ump_out);
+            append_notes_as_midi(&mut ctx.midi_out, &ctx.notes_out);
+            if ctx.midi_out.overflowed() || ctx.notes_out.overflowed() || ctx.ump_out.overflowed() {
+                all_notes_off(&mut ctx.midi_out);
+            }
+            write_midi(inst, frames, start, midi_capacity, &ctx.midi_out);
+            inst.scratch.midi_out = std::mem::take(&mut ctx.midi_out);
+            inst.scratch.midi_out.clear();
+            inst.scratch.notes_out = std::mem::take(&mut ctx.notes_out);
+            inst.scratch.notes_out.clear();
+            inst.scratch.ump = std::mem::take(&mut ctx.ump);
+            inst.scratch.ump_out = std::mem::take(&mut ctx.ump_out);
+            inst.scratch.ump_out.clear();
+        }
     });
 }
 
@@ -589,17 +599,50 @@ unsafe fn run_process_chunk<L: PluginLogic>(
     }
 }
 
-fn port_audio<'a>(ptr: Option<*mut c_void>, n: usize) -> Option<&'a [f32]> {
+fn port_audio<'a>(ptr: Option<*mut c_void>, start: usize, n: usize) -> Option<&'a [f32]> {
     let p = ptr.filter(|p| !p.is_null())?;
-    Some(unsafe { std::slice::from_raw_parts(p as *const f32, n) })
+    Some(unsafe { std::slice::from_raw_parts(p.cast::<f32>().add(start), n) })
 }
 
-/// Encode [`MidiBuffer`] events into the MIDI atom-sequence output port.
-///
-/// Writes raw MIDI bytes (status + up to two data bytes) as `midi:MidiEvent`
-/// atoms into the host-provided output sequence buffer. Silently drops events
-/// when the host buffer is too small or unmapped.
-fn write_midi<L: PluginLogic>(inst: &Instance<L>, n: usize, midi: &MidiBuffer) {
+/// Save host capacity before clearing the output sequence once per host block.
+fn initialize_midi_output<L: PluginLogic>(inst: &Instance<L>) -> usize {
+    let Some(port) = inst.midi_out_port else {
+        return 0;
+    };
+    if inst.midi_event_type == 0 || inst.sequence_type == 0 {
+        return 0;
+    }
+    let Some(&port_ptr) = inst.ports.get(port as usize) else {
+        return 0;
+    };
+    if port_ptr.is_null() {
+        return 0;
+    }
+    unsafe {
+        let seq = &mut *port_ptr.cast::<LV2_Atom_Sequence>();
+        let capacity = size_of::<LV2_Atom>() + seq.atom.size as usize;
+        if capacity < size_of::<LV2_Atom_Sequence>() {
+            return 0;
+        }
+        seq.atom.type_ = inst.sequence_type;
+        seq.atom.size = (size_of::<LV2_Atom_Sequence>() - size_of::<LV2_Atom>()) as u32;
+        seq.body.unit = 0;
+        seq.body.pad = 0;
+        capacity
+    }
+}
+
+/// Append chunk events with host-block timestamps, respecting saved host capacity.
+fn write_midi<L: PluginLogic>(
+    inst: &Instance<L>,
+    n: usize,
+    start: usize,
+    capacity: usize,
+    midi: &MidiBuffer,
+) {
+    if capacity == 0 {
+        return;
+    }
     let Some(port) = inst.midi_out_port else {
         return;
     };
@@ -614,34 +657,10 @@ fn write_midi<L: PluginLogic>(inst: &Instance<L>, n: usize, midi: &MidiBuffer) {
     if ptr.is_null() {
         return;
     }
-    if midi.is_empty() {
-        unsafe {
-            let seq = &mut *(ptr as *mut LV2_Atom_Sequence);
-            seq.atom.type_ = inst.sequence_type;
-            seq.atom.size = (size_of::<LV2_Atom_Sequence>() - size_of::<LV2_Atom>()) as u32;
-            seq.body.unit = 0;
-            seq.body.pad = 0;
-        }
-        return;
-    }
-
     unsafe {
         let seq = &mut *(ptr as *mut LV2_Atom_Sequence);
         let base = ptr as *mut u8;
-        // Use the host-provided size as capacity when non-zero; otherwise fall
-        // back to a conservative default (hosts typically reserve ≥ 4 KiB).
-        let capacity = if seq.atom.size > 0 {
-            size_of::<LV2_Atom>() + seq.atom.size as usize
-        } else {
-            4096
-        };
-
-        seq.atom.type_ = inst.sequence_type;
-        seq.body.unit = 0;
-        seq.body.pad = 0;
-
-        let header_size = size_of::<LV2_Atom_Sequence>();
-        let mut off = header_size;
+        let mut off = size_of::<LV2_Atom>() + seq.atom.size as usize;
         for ev in midi.iter() {
             let (bytes, len) = message_bytes(ev.message);
             let event_size = size_of::<LV2_Atom_Event>() + len;
@@ -651,7 +670,7 @@ fn write_midi<L: PluginLogic>(inst: &Instance<L>, n: usize, midi: &MidiBuffer) {
             }
 
             let atom_ev = base.add(off) as *mut LV2_Atom_Event;
-            (*atom_ev).time.frames = i64::from(ev.sample_offset.min(n as u32 - 1));
+            (*atom_ev).time.frames = (start + ev.sample_offset.min(n as u32 - 1) as usize) as i64;
             (*atom_ev).body.type_ = inst.midi_event_type;
             (*atom_ev).body.size = len as u32;
             let data_ptr = base.add(off + size_of::<LV2_Atom_Event>());
@@ -660,6 +679,16 @@ fn write_midi<L: PluginLogic>(inst: &Instance<L>, n: usize, midi: &MidiBuffer) {
             off += padded;
         }
         seq.atom.size = (off - size_of::<LV2_Atom>()) as u32;
+    }
+}
+
+/// Replace an incomplete event stream so dropped note-offs cannot leave stuck notes.
+fn all_notes_off(midi: &mut MidiBuffer) {
+    midi.clear();
+    for channel in 0..16 {
+        for controller in [120, 123] {
+            midi.push(0, MidiMessage::raw(0xB0 | channel, controller, 0));
+        }
     }
 }
 
@@ -678,7 +707,7 @@ fn message_bytes(msg: MidiMessage) -> ([u8; 3], usize) {
     ([msg.status_byte(), msg.data1, msg.data2], len)
 }
 
-/// Parse the MIDI atom-sequence input port into `inst.scratch.midi`.
+/// Snapshot host-block MIDI before a potentially aliased output sequence is written.
 ///
 /// No-op when the plugin has no MIDI port, the host left it unconnected,
 /// URID mapping failed, or the buffer is not an `atom:Sequence`.
@@ -699,7 +728,7 @@ fn read_midi<L: PluginLogic>(inst: &mut Instance<L>, n: usize) {
     }
     let midi_event_type = inst.midi_event_type;
     let sequence_type = inst.sequence_type;
-    let midi = &mut inst.scratch.midi;
+    let midi = &mut inst.scratch.input_midi;
     unsafe {
         let seq = &*(ptr as *const LV2_Atom_Sequence);
         if sequence_type != 0 && seq.atom.type_ != sequence_type {
@@ -709,6 +738,7 @@ fn read_midi<L: PluginLogic>(inst: &mut Instance<L>, n: usize) {
         // atom.size covers everything after the LV2_Atom header (seq body + events).
         let total = size_of::<LV2_Atom>() + seq.atom.size as usize;
         let mut off = size_of::<LV2_Atom_Sequence>();
+        let mut seen = 0;
         while off + size_of::<LV2_Atom_Event>() <= total {
             let ev = &*(base.add(off) as *const LV2_Atom_Event);
             let body_size = ev.body.size as usize;
@@ -717,9 +747,11 @@ fn read_midi<L: PluginLogic>(inst: &mut Instance<L>, n: usize) {
                 break; // corrupt buffer — stop
             }
             if ev.body.type_ == midi_event_type && body_size > 0 {
-                if midi.len() >= MAX_MIDI_EVENTS {
+                if seen >= MAX_MIDI_EVENTS {
+                    all_notes_off(midi);
                     break;
                 }
+                seen += 1;
                 // LV2 MIDI events are 1-3 raw bytes, status first (no running status).
                 let data = std::slice::from_raw_parts(base.add(data_off), body_size.min(3));
                 let offset = ev.time.frames.clamp(0, n as i64 - 1) as u32;
@@ -883,3 +915,6 @@ mod tests {
         assert_eq!(plugin_uri(&info), "https://example.com/lv2/x");
     }
 }
+
+#[cfg(test)]
+mod rt_tests;
