@@ -667,16 +667,32 @@ unsafe extern "C" fn plugin_deactivate<L: PluginLogic>(plugin: *const clap_plugi
     host_callback("CLAP", "deactivate", || {
         if let Some(inst) = unsafe { Instance::<L>::from_plugin(plugin) } {
             inst.active = false;
+            if let Some(state) = inst.state.as_mut() {
+                L::deactivate(state, &inst.params);
+            }
             inst.state = None;
         }
     });
 }
 
 unsafe extern "C" fn plugin_start_processing<L: PluginLogic>(plugin: *const clap_plugin) -> bool {
-    unsafe { Instance::<L>::from_plugin(plugin) }.is_some()
+    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        return false;
+    };
+    if let Some(state) = inst.state.as_mut() {
+        L::start_processing(state, &inst.params);
+    }
+    true
 }
 
-unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(_plugin: *const clap_plugin) {}
+unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(plugin: *const clap_plugin) {
+    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        return;
+    };
+    if let Some(state) = inst.state.as_mut() {
+        L::stop_processing(state, &inst.params);
+    }
+}
 
 unsafe extern "C" fn plugin_reset<L: PluginLogic>(plugin: *const clap_plugin) {
     host_callback("CLAP", "reset", || {
@@ -3044,6 +3060,9 @@ unsafe extern "C" fn state_load<L: PluginLogic>(
 
         let ok = L::load_state_with_context(&inst.params, aura_core::StateContext::Project, &blob);
         if ok {
+            if let Some(state) = inst.state.as_mut() {
+                L::apply_loaded_state(state, &inst.params);
+            }
             // Values changed behind the host's back: per CLAP spec the plugin
             // must ask for a value rescan after a state load, or the host (and
             // clap-validator's state-reproducibility tests) sees stale values.
@@ -3139,6 +3158,9 @@ unsafe extern "C" fn state_context_load<L: PluginLogic>(
         }
         let ok = L::load_state_with_context(&inst.params, context, &blob);
         if ok {
+            if let Some(state) = inst.state.as_mut() {
+                L::apply_loaded_state(state, &inst.params);
+            }
             unsafe { request_param_rescan(inst.host) };
         }
         ok

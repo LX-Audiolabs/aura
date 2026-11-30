@@ -35,6 +35,10 @@ Versioning: [SemVer](https://semver.org/).
 - `ProcessContext::request_param_rescan` and `EditorBridge::request_param_rescan`
   ask the host for `CLAP_PARAM_RESCAN_VALUES` on the main thread with no
   automation or gesture echo.
+- `PluginLogic` now has default `start_processing`, `stop_processing`,
+  `deactivate`, and `apply_loaded_state` hooks. CLAP calls them on the matching
+  lifecycle edges; load while DSP exists applies restored params without waiting
+  for the next audio callback.
 
 ### Tests
 

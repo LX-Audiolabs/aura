@@ -196,6 +196,20 @@ pub trait PluginLogic: 'static {
         crate::decode_state(params, blob)
     }
 
+    /// Host started the processing stream. DSP exists; audio may begin.
+    fn start_processing(_state: &mut Self::DspState, _params: &Self::Params) {}
+
+    /// Host stopped the processing stream. Copy live registers into persist
+    /// fields here. No further `process` until [`Self::start_processing`].
+    fn stop_processing(_state: &mut Self::DspState, _params: &Self::Params) {}
+
+    /// Host is about to drop DSP. Runs before the wrapper clears `DspState`.
+    fn deactivate(_state: &mut Self::DspState, _params: &Self::Params) {}
+
+    /// Params were restored while DSP still exists (active or suspended).
+    /// Inactive load has no DSP — this is not called.
+    fn apply_loaded_state(_state: &mut Self::DspState, _params: &Self::Params) {}
+
     /// Opt into CLAP parameter context-menu entries.
     #[must_use]
     fn context_menu_supported() -> bool {
