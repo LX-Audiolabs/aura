@@ -1208,7 +1208,7 @@ unsafe fn run_process_chunk<L: PluginLogic>(
 }
 
 /// Collect timed param / MIDI / note / tuning events from the host input list.
-#[allow(clippy::too_many_lines)]
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
 unsafe fn collect_input_events(
     in_events: *const clap_input_events,
     timed: &mut Vec<TimedParamEvent>,

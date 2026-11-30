@@ -811,10 +811,12 @@ unsafe extern "C" fn mixed_get(
     }
 }
 
+#[allow(clippy::cast_precision_loss)]
 fn beat_time(beats: f64) -> i64 {
     (beats * clap_sys::fixedpoint::CLAP_BEATTIME_FACTOR as f64).round() as i64
 }
 
+#[allow(clippy::cast_precision_loss)]
 fn sec_time(seconds: f64) -> i64 {
     (seconds * clap_sys::fixedpoint::CLAP_SECTIME_FACTOR as f64).round() as i64
 }
@@ -948,8 +950,8 @@ fn segment_transport_advances_with_splits() {
     assert_eq!(seen[2].0, 91);
     let beats: Vec<f64> = seen.iter().map(|(_, b)| b.unwrap()).collect();
     assert!((beats[0] - 8.0).abs() < 1e-9);
-    assert!((beats[1] - 8.001541666666667).abs() < 1e-9);
-    assert!((beats[2] - 8.003791666666667).abs() < 1e-9);
+    assert!((beats[1] - 8.001_541_666_666_667).abs() < 1e-9);
+    assert!((beats[2] - 8.003_791_666_666_667).abs() < 1e-9);
 }
 
 #[test]
@@ -1077,7 +1079,7 @@ fn process_param_rescan_invalidates_host_without_automation() {
             plugin_on_main_thread::<RescanPlugin>(plugin);
             assert_eq!(host.rescans.load(Ordering::Relaxed), 1);
         }
-        assert!(host.output.is_empty());
+        assert_eq!(host.output, [] as [u16; 0]);
     });
 }
 
