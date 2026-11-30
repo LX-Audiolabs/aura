@@ -1,6 +1,6 @@
 # Loom CLAP contract — AURA fixes
 
-Status: **plan, not implemented.** Branch `fix/loom-clap-contract`.
+Status: **implemented on branch** `fix/loom-clap-contract` (pending release).
 Source: Loom P02 `docs/research/2026-11-30-aura-clap-contract.md` (checked
 AURA 0.14.6). Re-checked this checkout **0.15.0** on 2026-11-30.
 Do not add a Loom wrapper fork. Do not guess segment origin by counting

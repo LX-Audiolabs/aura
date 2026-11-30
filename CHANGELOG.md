@@ -38,7 +38,7 @@ Versioning: [SemVer](https://semver.org/).
 - `PluginLogic` now has default `start_processing`, `stop_processing`,
   `deactivate`, and `apply_loaded_state` hooks. CLAP calls them on the matching
   lifecycle edges; load while DSP exists applies restored params without waiting
-  for the next audio callback.
+  for the next audio callback. Start/stop hooks run under the realtime panic fence.
 
 ### Tests
 

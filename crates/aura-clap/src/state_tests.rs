@@ -399,3 +399,62 @@ fn deactivate_runs_before_dsp_drop() {
         assert!(LIFE_DEACTIVATED.load(Ordering::Relaxed));
     });
 }
+
+struct PanicStartPlugin;
+impl PluginLogic for PanicStartPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        aura_core::PluginInfo::new("PanicStart", "Test", "0.1.0", "state")
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        _: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ProcessStatus::Continue
+    }
+    fn start_processing((): &mut (), _: &TestParams) {
+        panic!("start_processing boom");
+    }
+    fn stop_processing((): &mut (), _: &TestParams) {
+        panic!("stop_processing boom");
+    }
+}
+
+#[test]
+fn start_and_stop_processing_contain_author_panics() {
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: ptr::null_mut(),
+        name: c"Test".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: None,
+        request_restart: None,
+        request_process: None,
+        request_callback: None,
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<PanicStartPlugin>(ptr::null(), &host, c"state".as_ptr());
+        assert!(plugin_init::<PanicStartPlugin>(plugin));
+        assert!(plugin_activate::<PanicStartPlugin>(plugin, 48_000.0, 1, 8));
+        let started =
+            std::panic::catch_unwind(|| plugin_start_processing::<PanicStartPlugin>(plugin));
+        assert!(matches!(started, Ok(false)));
+        Instance::<PanicStartPlugin>::from_plugin(plugin)
+            .unwrap()
+            .state = Some(());
+        let stopped = std::panic::catch_unwind(|| {
+            plugin_stop_processing::<PanicStartPlugin>(plugin);
+        });
+        assert!(stopped.is_ok());
+        plugin_deactivate::<PanicStartPlugin>(plugin);
+        plugin_destroy::<PanicStartPlugin>(plugin);
+    }
+}

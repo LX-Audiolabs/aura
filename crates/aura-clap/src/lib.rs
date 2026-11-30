@@ -676,22 +676,27 @@ unsafe extern "C" fn plugin_deactivate<L: PluginLogic>(plugin: *const clap_plugi
 }
 
 unsafe extern "C" fn plugin_start_processing<L: PluginLogic>(plugin: *const clap_plugin) -> bool {
-    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
-        return false;
-    };
-    if let Some(state) = inst.state.as_mut() {
-        L::start_processing(state, &inst.params);
-    }
-    true
+    // Audio-thread lifecycle; fence for author hooks without logging.
+    aura_core::host_fence::realtime_callback_with(false, || {
+        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+            return false;
+        };
+        if let Some(state) = inst.state.as_mut() {
+            L::start_processing(state, &inst.params);
+        }
+        true
+    })
 }
 
 unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(plugin: *const clap_plugin) {
-    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
-        return;
-    };
-    if let Some(state) = inst.state.as_mut() {
-        L::stop_processing(state, &inst.params);
-    }
+    aura_core::host_fence::realtime_callback_with((), || {
+        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+            return;
+        };
+        if let Some(state) = inst.state.as_mut() {
+            L::stop_processing(state, &inst.params);
+        }
+    });
 }
 
 unsafe extern "C" fn plugin_reset<L: PluginLogic>(plugin: *const clap_plugin) {

@@ -59,7 +59,7 @@ pub struct ProcessContext {
     pub ump_out: UmpBuffer,
     /// Host-driven tuning context (CLAP `clap.tuning`).
     pub tuning: Tuning,
-    /// Set by [`Self::request_param_rescan`]; wrappers drain this after `process`.
+    /// Internal flag; prefer [`Self::request_param_rescan`]. Wrappers drain it after `process`.
     pub param_rescan_requested: bool,
 }
 
