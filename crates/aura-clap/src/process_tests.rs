@@ -966,3 +966,137 @@ fn timed_transport_event_resets_segment_origin() {
     assert!((seen[0].1.unwrap() - 8.0).abs() < 1e-9);
     assert!((seen[1].1.unwrap() - 16.0).abs() < 1e-9);
 }
+
+struct RescanHost {
+    callbacks: AtomicU32,
+    rescans: AtomicU32,
+    output: Vec<u16>,
+}
+
+unsafe extern "C" fn rescan_host_callback(host: *const clap_host) {
+    unsafe { &*(*host).host_data.cast::<RescanHost>() }
+        .callbacks
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn rescan_host_rescan(host: *const clap_host, flags: u32) {
+    assert_eq!(flags, CLAP_PARAM_RESCAN_VALUES);
+    unsafe { &*(*host).host_data.cast::<RescanHost>() }
+        .rescans
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+unsafe extern "C" fn rescan_host_extension(
+    _: *const clap_host,
+    id: *const c_char,
+) -> *const c_void {
+    static PARAMS: clap_host_params = clap_host_params {
+        rescan: Some(rescan_host_rescan),
+        clear: None,
+        request_flush: None,
+    };
+    if unsafe { CStr::from_ptr(id) } == CLAP_EXT_PARAMS {
+        (&raw const PARAMS).cast()
+    } else {
+        ptr::null()
+    }
+}
+
+unsafe extern "C" fn collect_event_types(
+    list: *const clap_output_events,
+    header: *const clap_event_header,
+) -> bool {
+    unsafe { &mut *(*list).ctx.cast::<RescanHost>() }
+        .output
+        .push(unsafe { (*header).type_ });
+    true
+}
+
+struct RescanPlugin;
+impl PluginLogic for RescanPlugin {
+    type Params = TestParams;
+    type DspState = ();
+    fn info() -> aura_core::PluginInfo {
+        StatusPlugin::info()
+    }
+    fn init(_: &TestParams, _: f64) {}
+    fn reset((): &mut (), _: &TestParams, _: &AudioConfig) {}
+    fn process(
+        (): &mut (),
+        _: &TestParams,
+        _: &mut AudioBuffer<'_, f32>,
+        ctx: &mut ProcessContext,
+    ) -> ProcessStatus {
+        ctx.request_param_rescan();
+        ProcessStatus::Continue
+    }
+}
+
+fn with_rescan_plugin(test: impl FnOnce(*const clap_plugin, &mut RescanHost)) {
+    let mut host_state = RescanHost {
+        callbacks: AtomicU32::new(0),
+        rescans: AtomicU32::new(0),
+        output: Vec::new(),
+    };
+    let host = clap_host {
+        clap_version: CLAP_VERSION,
+        host_data: (&raw mut host_state).cast(),
+        name: c"Test".as_ptr(),
+        vendor: c"Test".as_ptr(),
+        url: c"".as_ptr(),
+        version: c"1".as_ptr(),
+        get_extension: Some(rescan_host_extension),
+        request_restart: None,
+        request_process: None,
+        request_callback: Some(rescan_host_callback),
+    };
+    unsafe {
+        let plugin = factory_create_plugin::<RescanPlugin>(ptr::null(), &host, c"status".as_ptr());
+        assert!(plugin_init::<RescanPlugin>(plugin));
+        assert!(plugin_activate::<RescanPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<RescanPlugin>(plugin));
+        test(plugin, &mut host_state);
+        plugin_stop_processing::<RescanPlugin>(plugin);
+        plugin_deactivate::<RescanPlugin>(plugin);
+        plugin_destroy::<RescanPlugin>(plugin);
+    }
+}
+
+#[test]
+fn process_param_rescan_invalidates_host_without_automation() {
+    with_rescan_plugin(|plugin, host| {
+        let output = clap_output_events {
+            ctx: (host as *mut RescanHost).cast(),
+            try_push: Some(collect_event_types),
+        };
+        unsafe {
+            let status = plugin_process::<RescanPlugin>(plugin, &event_block(ptr::null(), &output));
+            assert_eq!(status, CLAP_PROCESS_CONTINUE);
+            assert_eq!(host.callbacks.load(Ordering::Relaxed), 1);
+            assert_eq!(host.rescans.load(Ordering::Relaxed), 0);
+            plugin_on_main_thread::<RescanPlugin>(plugin);
+            assert_eq!(host.rescans.load(Ordering::Relaxed), 1);
+        }
+        assert!(host.output.is_empty());
+    });
+}
+
+#[test]
+fn editor_param_rescan_invalidates_host_without_automation() {
+    with_rescan_plugin(|plugin, host| {
+        let inst = unsafe { Instance::<RescanPlugin>::from_plugin(plugin) }.unwrap();
+        let bridge = ClapBridge {
+            params: inst.params.clone(),
+            events: Arc::clone(&inst.param_events),
+            host: inst.host,
+            host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
+        };
+        bridge.request_param_rescan();
+        assert_eq!(host.callbacks.load(Ordering::Relaxed), 1);
+        assert_eq!(host.rescans.load(Ordering::Relaxed), 0);
+        unsafe { plugin_on_main_thread::<RescanPlugin>(plugin) };
+        assert_eq!(host.rescans.load(Ordering::Relaxed), 1);
+        assert!(!inst.param_events.has_pending());
+    });
+}

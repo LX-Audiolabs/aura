@@ -59,6 +59,8 @@ pub struct ProcessContext {
     pub ump_out: UmpBuffer,
     /// Host-driven tuning context (CLAP `clap.tuning`).
     pub tuning: Tuning,
+    /// Set by [`Self::request_param_rescan`]; wrappers drain this after `process`.
+    pub param_rescan_requested: bool,
 }
 
 impl ProcessContext {
@@ -77,7 +79,14 @@ impl ProcessContext {
             ump: UmpBuffer::new(),
             ump_out: UmpBuffer::new(),
             tuning: Tuning::disabled(),
+            param_rescan_requested: false,
         }
+    }
+
+    /// Ask the host to invalidate cached parameter values without emitting
+    /// automation or gestures. Audio-thread safe; wrappers deliver on main.
+    pub fn request_param_rescan(&mut self) {
+        self.param_rescan_requested = true;
     }
 
     #[must_use]

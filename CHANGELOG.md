@@ -32,6 +32,9 @@ Versioning: [SemVer](https://semver.org/).
 - CLAP segment `process` now advances transport beats/seconds from the host-block
   origin and applies timed `CLAP_EVENT_TRANSPORT`. `ProcessContext.block_offset`
   is the host-block sample origin of the current segment.
+- `ProcessContext::request_param_rescan` and `EditorBridge::request_param_rescan`
+  ask the host for `CLAP_PARAM_RESCAN_VALUES` on the main thread with no
+  automation or gesture echo.
 
 ### Tests
 

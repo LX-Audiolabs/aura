@@ -271,6 +271,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
         scratch: ProcessScratch::new(),
         tuning_state,
         tuning_pool_changed: AtomicBool::new(false),
+        param_rescan_dirty: Arc::new(AtomicBool::new(false)),
     });
 
     let plugin = Box::new(clap_plugin {
@@ -392,6 +393,8 @@ pub(crate) struct Instance<L: PluginLogic> {
     tuning_state: Arc<tuning::TuningState>,
     /// Set by the host's `clap.tuning` `changed()` callback; consumed in process.
     tuning_pool_changed: AtomicBool,
+    /// Audio/GUI thread requests `CLAP_PARAM_RESCAN_VALUES` on the main thread.
+    param_rescan_dirty: Arc<AtomicBool>,
 }
 
 fn encode_process_mode(mode: ProcessMode) -> u8 {
@@ -1030,6 +1033,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
             inst.scratch.notes_out.clear();
             inst.scratch.ump_out = std::mem::take(&mut ctx.ump_out);
             inst.scratch.ump_out.clear();
+            if ctx.param_rescan_requested {
+                inst.param_rescan_dirty.store(true, Ordering::Relaxed);
+            }
 
             match chunk_status {
                 ProcessStatus::Sleep => {}
@@ -1052,6 +1058,9 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
         // PDC: latency.changed is [main-thread] only — schedule callback.
         if inst.update_latency_cache() {
             inst.latency_dirty.store(true, Ordering::Relaxed);
+            host_request_callback(inst.host);
+        }
+        if inst.param_rescan_dirty.load(Ordering::Relaxed) {
             host_request_callback(inst.host);
         }
         // tail.changed is [audio-thread] when active — notify here, not via
@@ -1743,14 +1752,16 @@ unsafe extern "C" fn plugin_on_main_thread<L: PluginLogic>(plugin: *const clap_p
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return;
     };
-    if !inst.latency_dirty.swap(false, Ordering::Relaxed) {
-        return;
+    if inst.latency_dirty.swap(false, Ordering::Relaxed) {
+        // Mid-run latency change: notify + restart so the host re-activates
+        // and re-reads get() for PDC (free-audio: change only during activate,
+        // otherwise request_restart).
+        host_latency_changed(inst.host);
+        host_request_restart(inst.host);
     }
-    // Mid-run latency change: notify + restart so the host re-activates
-    // and re-reads get() for PDC (free-audio: change only during activate,
-    // otherwise request_restart).
-    host_latency_changed(inst.host);
-    host_request_restart(inst.host);
+    if inst.param_rescan_dirty.swap(false, Ordering::Relaxed) {
+        unsafe { request_param_rescan(inst.host) };
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -2413,6 +2424,7 @@ struct ClapBridge {
     host: *const clap_host,
     /// Same cell as [`Instance::host_scale`] — logical→physical for resize.
     host_scale: Arc<AtomicU64>,
+    param_rescan_dirty: Arc<AtomicBool>,
 }
 
 // SAFETY: used from the GUI thread only; `host` is valid for the plugin
@@ -2501,6 +2513,11 @@ impl EditorBridge for ClapBridge {
         if scale.is_finite() && scale > 0.0 {
             self.host_scale.store(scale.to_bits(), Ordering::Relaxed);
         }
+    }
+
+    fn request_param_rescan(&self) {
+        self.param_rescan_dirty.store(true, Ordering::Relaxed);
+        host_request_callback(self.host);
     }
 }
 
@@ -2792,6 +2809,7 @@ unsafe extern "C" fn gui_set_parent<L: PluginLogic>(
             events: Arc::clone(&inst.param_events),
             host: inst.host,
             host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
         }))
         .with_sample_rate(inst.sample_rate);
     editor.open(parent, ctx);
