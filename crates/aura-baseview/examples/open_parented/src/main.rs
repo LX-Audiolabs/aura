@@ -1,8 +1,6 @@
 use aura_baseview::slint_window::SlintWindow;
 use baseview::dpi::LogicalSize;
-use baseview::{
-    Event, EventStatus, HandlerError, Window, WindowHandler, WindowSettings, gl::GlConfig,
-};
+use baseview::{Event, EventStatus, HandlerError, Window, WindowHandler, WindowSettings};
 use baseview::{WindowContext, WindowSize};
 use std::cell::{Cell, RefCell};
 use std::{num::NonZeroU32, sync::mpsc::channel, thread::spawn};
@@ -30,13 +28,10 @@ impl ParentWindowHandler {
             )
             .unwrap();
 
+        // wgpu path — no OpenGL config (baseview/opengl only on backend-femtovg-gl)
         let options = WindowSettings::new()
             .with_size(LogicalSize::new(256, 256))
-            .with_title("baseview child")
-            .with_gl_config(GlConfig {
-                alpha_bits: 8,
-                ..GlConfig::default()
-            });
+            .with_title("baseview child");
 
         // to simulate a message to somewhere else
         let (rx, tx) = channel::<f32>();

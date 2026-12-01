@@ -1,18 +1,15 @@
 use crate::gui::AppWindow;
 use aura_baseview::slint_window::SlintWindow;
-use baseview::{WindowSettings, dpi::PhysicalSize, gl::GlConfig};
+use baseview::{WindowSettings, dpi::PhysicalSize};
 use std::{io::stdin, sync::mpsc::channel, thread::spawn};
 
 mod gui;
 
 fn main() {
+    // wgpu path — no OpenGL config (baseview/opengl only on backend-femtovg-gl)
     let window_open_options = WindowSettings::new()
         .with_title("slint on Baseview")
-        .with_size(PhysicalSize::new(512, 512))
-        .with_gl_config(GlConfig {
-            alpha_bits: 8,
-            ..GlConfig::default()
-        });
+        .with_size(PhysicalSize::new(512, 512));
 
     let (ss, rs) = channel::<String>();
     let tt = spawn(move || {
