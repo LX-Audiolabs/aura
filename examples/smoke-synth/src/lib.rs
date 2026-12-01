@@ -96,7 +96,7 @@ impl PluginLogic for SmokeSynth {
         );
         info.clap_id = "com.lx-audiolabs.aura.smoke-synth";
         info.vst3_id = "com.lx-audiolabs.aura.smoke-synth";
-        info.lv2_uri = "https://lx-audiolabs.com/lv2/smoke-synth";
+        info.lv2_uri = "https://lx-audiolabs.dev/lv2/smoke-synth";
         info.category = PluginCategory::Instrument;
         info.accepts_midi_in = true;
         info.midi_input_dialect = aura::MidiDialect::Clap;

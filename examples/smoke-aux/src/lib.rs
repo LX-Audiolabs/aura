@@ -31,7 +31,7 @@ impl PluginLogic for SmokeAux {
         );
         info.clap_id = "com.lx-audiolabs.aura.smoke-aux";
         info.vst3_id = "com.lx-audiolabs.aura.smoke-aux";
-        info.lv2_uri = "https://lx-audiolabs.com/lv2/smoke-aux";
+        info.lv2_uri = "https://lx-audiolabs.dev/lv2/smoke-aux";
         info.category = PluginCategory::Effect;
         info
     }

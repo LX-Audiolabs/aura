@@ -194,7 +194,7 @@ lx-aura-test = {{ path = "{}/crates/aura-test" }}
         r#"[vendor]
 name = "LX Audiolabs"
 id = "lx"
-url = "https://lx-audiolabs.com"
+url = "https://lx-audiolabs.dev"
 
 [[plugin]]
 name = "{display}"

@@ -61,7 +61,7 @@ impl PluginLogic for SmokeGain {
         // Must match cargo-aura's LV2 fallback TTL (derived from package name)
         // until a build-time TTL sidecar exists — host scans TTL, then matches
         // lv2_descriptor's URI against it.
-        info.lv2_uri = "https://lx-audiolabs.com/lv2/smoke-gain";
+        info.lv2_uri = "https://lx-audiolabs.dev/lv2/smoke-gain";
         info.category = PluginCategory::Effect;
         info
     }

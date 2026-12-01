@@ -17,6 +17,11 @@ Versioning: [SemVer](https://semver.org/).
 - `lx-aura-baseview` / `lx-aura-editor` default renderer is now `backend-femtovg-wgpu`.
   OpenGL remains `backend-femtovg-gl`.
 
+### Changed
+
+- Vendor / LV2 base URL is now `https://lx-audiolabs.dev` (was `.com`). Workspace
+  `homepage` points there; GitHub remains the `repository` URL.
+
 ### Fixed
 
 - Removed callback allocations for disabled tuning and cached CLAP/VST3 bus

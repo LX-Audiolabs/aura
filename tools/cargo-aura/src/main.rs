@@ -1721,7 +1721,7 @@ fn install_lv2(
 /// Minimal stereo-FX TTL when no build-time sidecar exists.
 #[allow(clippy::needless_raw_string_hashes, clippy::uninlined_format_args)]
 fn lv2_fallback_ttl(name: &str, uri_id: &str, binary_name: &str) -> (String, String) {
-    let uri = format!("https://lx-audiolabs.com/lv2/{uri_id}");
+    let uri = format!("https://lx-audiolabs.dev/lv2/{uri_id}");
     let manifest = format!(
         "\
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .

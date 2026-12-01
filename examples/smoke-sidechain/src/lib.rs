@@ -55,7 +55,7 @@ impl PluginLogic for SmokeSidechain {
         );
         info.clap_id = "com.lx-audiolabs.aura.smoke-sidechain";
         info.vst3_id = "com.lx-audiolabs.aura.smoke-sidechain";
-        info.lv2_uri = "https://lx-audiolabs.com/lv2/smoke-sidechain";
+        info.lv2_uri = "https://lx-audiolabs.dev/lv2/smoke-sidechain";
         info.category = PluginCategory::Effect;
         info
     }

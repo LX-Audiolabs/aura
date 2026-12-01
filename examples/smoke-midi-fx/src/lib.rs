@@ -98,7 +98,7 @@ impl PluginLogic for SmokeMidiFx {
         );
         info.clap_id = "com.lx-audiolabs.aura.smoke-midi-fx";
         info.vst3_id = "com.lx-audiolabs.aura.smoke-midi-fx";
-        info.lv2_uri = "https://lx-audiolabs.com/lv2/smoke-midi-fx";
+        info.lv2_uri = "https://lx-audiolabs.dev/lv2/smoke-midi-fx";
         info.category = PluginCategory::NoteEffect;
         info.accepts_midi_in = true;
         info.emits_midi = true;

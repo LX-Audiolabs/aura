@@ -106,7 +106,7 @@ macro_rules! export_lv2 {
 // URI / metadata helpers
 // ---------------------------------------------------------------------------
 
-/// Plugin URI: `PluginInfo::lv2_uri` or derived `https://lx-audiolabs.com/lv2/<bundle_id>`.
+/// Plugin URI: `PluginInfo::lv2_uri` or derived `https://lx-audiolabs.dev/lv2/<bundle_id>`.
 /// OpenGL builds (`backend-gl`) append `-gl` so both variants can be installed.
 pub fn plugin_uri(info: &PluginInfo) -> String {
     info.lv2_uri_for(cfg!(feature = "backend-gl"))
@@ -907,7 +907,7 @@ mod tests {
     #[test]
     fn plugin_uri_fallback() {
         let mut info = PluginInfo::new("X", "V", "0.1", "my-plug");
-        assert_eq!(plugin_uri(&info), "https://lx-audiolabs.com/lv2/my-plug");
+        assert_eq!(plugin_uri(&info), "https://lx-audiolabs.dev/lv2/my-plug");
         info.lv2_uri = "https://example.com/lv2/x";
         assert_eq!(plugin_uri(&info), "https://example.com/lv2/x");
     }

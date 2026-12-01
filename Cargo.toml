@@ -36,7 +36,7 @@ license = "GPL-3.0-or-later"
 rust-version = "1.95"
 description = "AURA — Audio Unified Rust Architecture (Slint + CLAP/VST3/LV2)"
 repository = "https://github.com/LX-Audiolabs/aura"
-homepage = "https://github.com/LX-Audiolabs/aura"
+homepage = "https://lx-audiolabs.dev"
 authors = ["LX Audiolabs"]
 readme = "README.md"
 

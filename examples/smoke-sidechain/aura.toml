@@ -1,7 +1,7 @@
 [vendor]
 name = "LX Audiolabs"
 id = "lx"
-url = "https://lx-audiolabs.com"
+url = "https://lx-audiolabs.dev"
 
 [[plugin]]
 name = "AURA Smoke Sidechain"

@@ -39,7 +39,7 @@ pub struct PluginInfo {
     pub bundle_id: &'static str,
     pub clap_id: &'static str,
     pub vst3_id: &'static str,
-    /// LV2 plugin URI (RFC 3986). Empty → `https://lx-audiolabs.com/lv2/<bundle_id>`.
+    /// LV2 plugin URI (RFC 3986). Empty → `https://lx-audiolabs.dev/lv2/<bundle_id>`.
     pub lv2_uri: &'static str,
     pub accepts_midi_in: bool,
     pub emits_midi: bool,
@@ -91,12 +91,12 @@ impl PluginInfo {
     }
 
     /// Host identity for LV2. Empty `lv2_uri` falls back to
-    /// `https://lx-audiolabs.com/lv2/<bundle_id>`, then applies the same `-gl`
+    /// `https://lx-audiolabs.dev/lv2/<bundle_id>`, then applies the same `-gl`
     /// suffix rule as [`Self::clap_id_for`].
     #[must_use]
     pub fn lv2_uri_for(&self, opengl: bool) -> String {
         let base = if self.lv2_uri.is_empty() {
-            format!("https://lx-audiolabs.com/lv2/{}", self.bundle_id)
+            format!("https://lx-audiolabs.dev/lv2/{}", self.bundle_id)
         } else {
             self.lv2_uri.to_string()
         };
@@ -149,11 +149,11 @@ mod tests {
         let mut info = PluginInfo::new("X", "V", "0.1", "my-plug");
         assert_eq!(
             info.lv2_uri_for(false),
-            "https://lx-audiolabs.com/lv2/my-plug"
+            "https://lx-audiolabs.dev/lv2/my-plug"
         );
         assert_eq!(
             info.lv2_uri_for(true),
-            "https://lx-audiolabs.com/lv2/my-plug-gl"
+            "https://lx-audiolabs.dev/lv2/my-plug-gl"
         );
         info.lv2_uri = "https://example.com/lv2/x";
         assert_eq!(info.lv2_uri_for(true), "https://example.com/lv2/x-gl");

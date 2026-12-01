@@ -184,7 +184,7 @@ pub fn generate_ttl_with_layout_and_ui(
     a {class} ;
     doap:name "{name}" ;
     doap:license <https://spdx.org/licenses/GPL-3.0-or-later> ;
-    lv2:project <https://lx-audiolabs.com/> ;
+    lv2:project <https://lx-audiolabs.dev/> ;
     lv2:optionalFeature lv2:hardRTCapable, state:loadDefaultState ;
     lv2:extensionData state:interface ;{ui_ref}
     rdfs:comment "AURA LV2 wrapper — {io_note}, control ports for params." ;
