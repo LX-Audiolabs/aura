@@ -92,5 +92,15 @@ incremental = false
 [profile.release]
 panic = "unwind"
 
+# Ship path for plugins (`cargo aura build/install --release`).
+# Keeps host-safe panic=unwind; strips symbols; thin LTO for size.
+# Artifacts land in target/release-plugin/.
+[profile.release-plugin]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false
+
 [profile.shell]
 inherits = "release"

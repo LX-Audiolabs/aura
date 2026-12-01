@@ -83,10 +83,12 @@ Commands:
   build [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]
                           cargo build with format feature(s)
                           (-plug builds each selected workspace member in turn)
+                          --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
   install [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
                           (-plug installs each selected plugin in turn)
+                          --release → target/release-plugin/
                           --hot: CLAP proxy + sibling .impl (see watch)
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
@@ -1189,9 +1191,7 @@ fn build_one(
 ) -> ExitCode {
     let mut cmd = Command::new("cargo");
     cmd.arg("build");
-    if release {
-        cmd.arg("--release");
-    }
+    cmd.args(cargo_profile_args(release));
     if let Some(p) = plugin {
         cmd.arg("-p").arg(p);
     }
@@ -1199,8 +1199,13 @@ fn build_one(
     cmd.args(rest);
 
     eprintln!(
-        "--- cargo build {}---",
-        plugin.map_or(String::new(), |p| format!("-p {p} "))
+        "--- cargo build {}{}---",
+        plugin.map_or(String::new(), |p| format!("-p {p} ")),
+        if release {
+            "--profile release-plugin "
+        } else {
+            ""
+        }
     );
     match cmd.status() {
         Ok(s) if s.success() => ExitCode::SUCCESS,
@@ -1231,7 +1236,7 @@ fn cmd_install(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let profile = if parsed.release { "release" } else { "debug" };
+    let profile = cargo_profile_dir(parsed.release);
     let target_dir = project_target_dir();
 
     // If no `-plug` is given, install every plugin declared in aura.toml.
@@ -1446,7 +1451,7 @@ fn install_clap_hot(
     copy_replace(src, &impl_dest)?;
     println!("installed impl {}", impl_dest.display());
 
-    let proxy_src = build_aura_hot(profile == "release")?;
+    let proxy_src = build_aura_hot(is_release_profile(profile))?;
     let dest = dest_root.join(format!("{display}.clap"));
 
     #[cfg(target_os = "macos")]
@@ -1502,6 +1507,7 @@ fn build_aura_hot(release: bool) -> Result<PathBuf, String> {
         .arg("aura-hot")
         .arg("--manifest-path")
         .arg(root.join("Cargo.toml"));
+    // Hot proxy is tiny; plain --release is enough (no ship LTO needed).
     if release {
         cmd.arg("--release");
     }
@@ -2332,6 +2338,45 @@ struct BuildArgs {
     rest: Vec<String>,
 }
 
+/// Directory under `target/` for `--release` plugin builds.
+const RELEASE_PLUGIN_PROFILE: &str = "release-plugin";
+
+fn cargo_profile_dir(release: bool) -> &'static str {
+    if release {
+        RELEASE_PLUGIN_PROFILE
+    } else {
+        "debug"
+    }
+}
+
+fn is_release_profile(profile: &str) -> bool {
+    profile == "release" || profile == RELEASE_PLUGIN_PROFILE
+}
+
+/// `--release` → cargo `--profile release-plugin` plus inline profile so
+/// external plugin workspaces (no AURA root Cargo.toml profiles) still build.
+fn cargo_profile_args(release: bool) -> Vec<String> {
+    if !release {
+        return Vec::new();
+    }
+    vec![
+        "--profile".into(),
+        RELEASE_PLUGIN_PROFILE.into(),
+        // Define the custom profile even when the plugin crate is not in the
+        // AURA workspace (path-dep consumers / `cargo aura` from product repos).
+        "--config".into(),
+        "profile.release-plugin.inherits=\"release\"".into(),
+        "--config".into(),
+        "profile.release-plugin.lto=\"thin\"".into(),
+        "--config".into(),
+        "profile.release-plugin.codegen-units=1".into(),
+        "--config".into(),
+        "profile.release-plugin.strip=\"symbols\"".into(),
+        "--config".into(),
+        "profile.release-plugin.debug=false".into(),
+    ]
+}
+
 fn cargo_feature_args(formats: &[String], backend: Option<RendererBackend>) -> Vec<String> {
     let mut feats: Vec<String> = formats.to_vec();
     if let Some(backend) = backend {
@@ -2552,6 +2597,26 @@ mod tests {
         assert!(p.release);
         assert_eq!(p.plugins.len(), 0);
         assert_eq!(p.rest.len(), 0);
+    }
+
+    #[test]
+    fn release_maps_to_release_plugin_profile() {
+        assert_eq!(cargo_profile_dir(false), "debug");
+        assert_eq!(cargo_profile_dir(true), "release-plugin");
+        assert!(is_release_profile("release-plugin"));
+        assert!(is_release_profile("release"));
+        assert!(!is_release_profile("debug"));
+
+        let args = cargo_profile_args(true);
+        assert!(
+            args.windows(2)
+                .any(|w| w[0] == "--profile" && w[1] == "release-plugin")
+        );
+        assert!(
+            args.iter()
+                .any(|a| a.contains("profile.release-plugin.lto"))
+        );
+        assert!(cargo_profile_args(false).is_empty());
     }
 
     #[test]
