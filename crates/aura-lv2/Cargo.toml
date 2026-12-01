@@ -17,6 +17,10 @@ publish = true
 [lib]
 name = "aura_lv2"
 
+[features]
+# Marker: suffix lv2 URI with `-gl` so wgpu and OpenGL bundles can coexist.
+backend-gl = []
+
 [dependencies]
 lx-aura-core = { workspace = true }
 lx-aura-params = { workspace = true }

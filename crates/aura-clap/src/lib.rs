@@ -234,7 +234,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
     }
     let want = unsafe { CStr::from_ptr(plugin_id) };
     let info = L::info();
-    let Ok(id) = CString::new(info.clap_id) else {
+    let Ok(id) = CString::new(info.clap_id_for(cfg!(feature = "backend-gl"))) else {
         return ptr::null();
     };
     if want.to_bytes() != id.as_bytes() {
@@ -312,7 +312,7 @@ fn descriptor<L: PluginLogic>() -> &'static clap_plugin_descriptor {
     static CELL: OnceLock<&'static clap_plugin_descriptor> = OnceLock::new();
     CELL.get_or_init(|| {
         let info = L::info();
-        let id = CString::new(info.clap_id).unwrap_or_default();
+        let id = CString::new(info.clap_id_for(cfg!(feature = "backend-gl"))).unwrap_or_default();
         let name = CString::new(info.name).unwrap_or_default();
         let vendor = CString::new(info.vendor).unwrap_or_default();
         let url = CString::new(info.url).unwrap_or_default();

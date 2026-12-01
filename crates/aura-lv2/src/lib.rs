@@ -107,12 +107,9 @@ macro_rules! export_lv2 {
 // ---------------------------------------------------------------------------
 
 /// Plugin URI: `PluginInfo::lv2_uri` or derived `https://lx-audiolabs.com/lv2/<bundle_id>`.
+/// OpenGL builds (`backend-gl`) append `-gl` so both variants can be installed.
 pub fn plugin_uri(info: &PluginInfo) -> String {
-    if !info.lv2_uri.is_empty() {
-        info.lv2_uri.to_string()
-    } else {
-        format!("https://lx-audiolabs.com/lv2/{}", info.bundle_id)
-    }
+    info.lv2_uri_for(cfg!(feature = "backend-gl"))
 }
 
 fn uri_cstring<L: PluginLogic>() -> &'static CStr {

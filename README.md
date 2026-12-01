@@ -43,9 +43,10 @@ AURA is intentionally narrow. Wrong stack → use another framework.
 
 - **Always:** Slint UI + **baseview** host window (embed, scale, keys, clipboard, …).
 - **Choose renderer** (features / project config), not toolkit:
-  - **`FemtoVG`** — default: `backend-femtovg-gl` (OpenGL) or `backend-femtovg-wgpu` (wgpu)
+  - **`FemtoVG`** — plugins default to wgpu (`backend-femtovg-wgpu`); OpenGL via `--backend gl`
   - **Skia** — optional (`backend-skia`)
   - **Software** — optional (`backend-software`)
+- Plugin ships: `cargo aura build --clap` (wgpu) or `--backend gl` → `Name-gl.clap` / `.vst3` / `.lv2` with different host IDs. Same source, two binaries. No runtime switch.
 - There is no “raw egui editor” mode and no second UI framework in AURA.
 
 Required UI path: **`aura-baseview`** (window/renderer) + **`aura-editor`** (host adapter) + **`aura-build`** (compile-time).
@@ -155,9 +156,9 @@ cargo aura new <name> [--vst3] [--lv2] [--kind <k>]   # scaffold a plugin worksp
 cargo aura init [path] [--vst3] [--lv2] [--kind <k>]  # scaffold into an existing empty dir
 cargo aura add <name> [--vst3] [--lv2] [--kind <k>]   # add another plugin under plugins/<name>/
 cargo aura add-ui <name>                              # shared Slint UI crate under crates/<name>/
-cargo aura build  [--clap|--vst3|--lv2] [--release] [-plug <crate>…]
-cargo aura install [--clap|--vst3|--lv2] [--release] [--hot] [-plug <crate>…]
-cargo aura watch  [--clap|--vst3|--lv2] [--release] [-plug <crate>…] [--no-install] [--hot]
+cargo aura build  [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…]
+cargo aura install [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [--hot] [-plug <crate>…]
+cargo aura watch  [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…] [--no-install] [--hot]
 cargo aura preview [path] [--component N] [--no-watch]
 cargo aura run [-plug <name> | path.clap] […]        # aura-host: load .clap, audio, MIDI, GUI
 cargo aura preset list  [-plug <name> | path.clap]   # factory presets (discovery)
@@ -167,8 +168,9 @@ cargo aura validate <path.clap>... [validator-options] # local clap-validator va
 ```
 
 `kinds`: `effect` (default) · `effect-mono` · `analyzer` · `instrument`. CLAP is always on;
-`--vst3` / `--lv2` add the extra format. `install --hot` writes the `aura-hot` proxy
-(`Name.clap` + `Name.impl.*`) so `watch` can replace DSP under a loaded host.
+`--vst3` / `--lv2` add the extra format. `--backend gl` compiles FemtoVG+OpenGL and
+installs `Name-gl.{clap,vst3,lv2}` (different host IDs); wgpu is the default. `install --hot` writes
+the `aura-hot` proxy (`Name.clap` + `Name.impl.*`) so `watch` can replace DSP under a loaded host.
 
 ### Local CLAP validation
 

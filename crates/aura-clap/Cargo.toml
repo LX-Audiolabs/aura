@@ -17,6 +17,10 @@ publish = true
 [lib]
 name = "aura_clap"
 
+[features]
+# Marker: suffix clap_id with `-gl` so wgpu and OpenGL binaries can coexist.
+backend-gl = []
+
 [dependencies]
 lx-aura-core = { workspace = true }
 lx-aura-params = { workspace = true }

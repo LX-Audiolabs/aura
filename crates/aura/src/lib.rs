@@ -6,8 +6,8 @@
 //! ```toml
 //! lx-aura = { path = ".../AURA/crates/aura", features = ["clap"] }
 //! # optional UI:
-//! lx-aura-baseview = { path = "...", features = ["backend-femtovg"] }
-//! lx-aura-editor = { path = "...", features = ["backend-femtovg"] }
+//! lx-aura-editor = { path = "...", default-features = false }
+//! # then pick one plugin feature: backend-wgpu (default) or backend-gl
 //! ```
 //!
 //! ```rust,ignore

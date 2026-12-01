@@ -24,8 +24,8 @@ upstream       → baseview, slint, femtovg / skia / wgpu
 
 | Feature | Renderer |
 |---------|----------|
-| `backend-femtovg-gl` (**default**) | FemtoVG + OpenGL |
-| `backend-femtovg-wgpu` | FemtoVG + wgpu |
+| `backend-femtovg-wgpu` (**default**) | FemtoVG + wgpu |
+| `backend-femtovg-gl` | FemtoVG + OpenGL |
 | `backend-skia` | Skia |
 | `backend-software` | software + wgpu blit |
 

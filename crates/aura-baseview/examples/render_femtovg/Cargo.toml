@@ -7,7 +7,7 @@ publish = false
 [dependencies]
 baseview = { workspace = true }
 slint = { workspace = true }
-lx-aura-baseview = { workspace = true, features = ["backend-femtovg"] }
+lx-aura-baseview = { workspace = true, default-features = false, features = ["backend-femtovg-wgpu"] }
 
 [build-dependencies]
 slint-build = { workspace = true }

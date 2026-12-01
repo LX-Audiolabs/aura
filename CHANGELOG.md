@@ -7,6 +7,16 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Compile-time renderer switch: `cargo aura build --backend wgpu|gl`.
+  wgpu is the plugin default; `--backend gl` ships a second binary
+  (`Name-gl.clap` / `Name-gl.vst3` / `{name}-gl.lv2`) with distinct host IDs
+  (`clap_id`, VST3 TUID seed, LV2 URI) so both can sit in the same host folder.
+  Same plugin source, no runtime fallback.
+- `lx-aura-baseview` / `lx-aura-editor` default renderer is now `backend-femtovg-wgpu`.
+  OpenGL remains `backend-femtovg-gl`.
+
 ### Fixed
 
 - Removed callback allocations for disabled tuning and cached CLAP/VST3 bus

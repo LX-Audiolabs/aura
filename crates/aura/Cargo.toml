@@ -33,6 +33,13 @@ dsp = ["dep:lx-aura-dsp"]
 clap = ["dep:lx-aura-clap"]
 vst3 = ["dep:lx-aura-vst3"]
 lv2 = ["dep:lx-aura-lv2"]
+# OpenGL renderer identity (`-gl` clap_id / lv2 URI / vst3 TUID seed).
+# Weak: only if the format is on.
+backend-gl = [
+    "lx-aura-clap?/backend-gl",
+    "lx-aura-lv2?/backend-gl",
+    "lx-aura-vst3?/backend-gl",
+]
 
 [package.metadata.docs.rs]
 features = ["clap", "vst3", "lv2", "dsp"]

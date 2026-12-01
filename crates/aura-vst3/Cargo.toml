@@ -17,6 +17,10 @@ publish = true
 [lib]
 name = "aura_vst3"
 
+[features]
+# Marker: hash `-gl`-suffixed vst3/clap id so wgpu and OpenGL get distinct CIDs.
+backend-gl = []
+
 [dependencies]
 lx-aura-core = { workspace = true }
 lx-aura-params = { workspace = true }

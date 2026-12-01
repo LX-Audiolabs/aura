@@ -22,8 +22,8 @@ Exactly one canonical renderer:
 
 | Feature | Renderer |
 |---------|----------|
-| `backend-femtovg-gl` (**default**) | FemtoVG + OpenGL |
-| `backend-femtovg-wgpu` | FemtoVG + wgpu (GPU, no software blit) |
+| `backend-femtovg-wgpu` (**default**) | FemtoVG + wgpu (GPU, no software blit) |
+| `backend-femtovg-gl` | FemtoVG + OpenGL |
 | `backend-skia` | Skia |
 | `backend-software` | Software renderer + wgpu blit |
 

@@ -6,8 +6,8 @@
 //! Usage:
 //!   cargo aura new my-plugin
 //!   cargo aura add other-plugin
-//!   cargo aura build [--clap|--vst3|--lv2]
-//!   cargo aura install [--clap|--vst3|--lv2]
+//!   cargo aura build [--clap|--vst3|--lv2] [--backend wgpu|gl]
+//!   cargo aura install [--clap|--vst3|--lv2] [--backend wgpu|gl]
 //!   cargo aura preview [-plug <name> | path] [--no-watch]
 //!   cargo aura watch [--clap|--vst3|--lv2] [--release] [-plug …] [--no-install]
 //!   cargo aura run [-plug <name> | path.clap] [aura-host-args…]
@@ -80,17 +80,18 @@ Commands:
                           [workspace] members in Cargo.toml (re-open)
   add-ui <name>           Scaffold a shared Slint UI crate under crates/<name>/
                           (minimal theme + barrel; add to workspace members)
-  build [--clap|--vst3|--lv2] [--release] [-plug <crate> [<crate>...]]
+  build [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]
                           cargo build with format feature(s)
                           (-plug builds each selected workspace member in turn)
-  install [--clap|--vst3|--lv2] [--release] [--hot] [-plug <crate> [<crate>...]]
+                          --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
+  install [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
                           (-plug installs each selected plugin in turn)
                           --hot: CLAP proxy + sibling .impl (see watch)
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
-  watch [--clap|--vst3|--lv2] [--release] [-plug <crate>…] [--no-install] [--hot]
+  watch [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…] [--no-install] [--hot]
                           rebuild (+ install) when src/ui/Cargo.toml change
                           default format: --clap. --hot writes a proxy .clap
                           the host keeps mapped and a sibling .impl the watch
@@ -979,7 +980,7 @@ fn cmd_watch(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!(
-                "usage: cargo aura watch [--clap|--vst3|--lv2] [--release] [-plug <crate>…] [--no-install] [--hot]"
+                "usage: cargo aura watch [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…] [--no-install] [--hot]"
             );
             return ExitCode::FAILURE;
         }
@@ -1052,6 +1053,10 @@ fn rebuild_args(p: &BuildArgs) -> Vec<String> {
     }
     if p.hot {
         a.push("--hot".into());
+    }
+    if let Some(backend) = p.backend {
+        a.push("--backend".into());
+        a.push(backend.as_flag().into());
     }
     if !p.plugins.is_empty() {
         a.push("-plug".into());
@@ -1140,7 +1145,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!(
-                "usage: cargo aura build [--clap|--vst3|--lv2] [--release] [-plug <crate> [<crate>...]] [cargo options]"
+                "usage: cargo aura build [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]] [cargo options]"
             );
             return ExitCode::FAILURE;
         }
@@ -1151,11 +1156,22 @@ fn cmd_build(args: &[String]) -> ExitCode {
     }
 
     if parsed.plugins.is_empty() {
-        build_one(None, &parsed.formats, parsed.release, &parsed.rest)
+        build_one(
+            None,
+            &parsed.formats,
+            parsed.backend,
+            parsed.release,
+            &parsed.rest,
+        )
     } else {
         for plugin in &parsed.plugins {
-            if build_one(Some(plugin), &parsed.formats, parsed.release, &parsed.rest)
-                != ExitCode::SUCCESS
+            if build_one(
+                Some(plugin),
+                &parsed.formats,
+                parsed.backend,
+                parsed.release,
+                &parsed.rest,
+            ) != ExitCode::SUCCESS
             {
                 return ExitCode::FAILURE;
             }
@@ -1167,6 +1183,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
 fn build_one(
     plugin: Option<&str>,
     features: &[String],
+    backend: Option<RendererBackend>,
     release: bool,
     rest: &[String],
 ) -> ExitCode {
@@ -1178,10 +1195,7 @@ fn build_one(
     if let Some(p) = plugin {
         cmd.arg("-p").arg(p);
     }
-    if !features.is_empty() {
-        cmd.arg("--features");
-        cmd.arg(features.join(","));
-    }
+    cmd.args(cargo_feature_args(features, backend));
     cmd.args(rest);
 
     eprintln!(
@@ -1204,7 +1218,7 @@ fn cmd_install(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!(
-                "usage: cargo aura install --clap|--vst3|--lv2 [--release] [-plug <crate> [<crate>...]]"
+                "usage: cargo aura install --clap|--vst3|--lv2 [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
             );
             return ExitCode::FAILURE;
         }
@@ -1212,7 +1226,7 @@ fn cmd_install(args: &[String]) -> ExitCode {
 
     if parsed.formats.is_empty() {
         eprintln!(
-            "usage: cargo aura install --clap|--vst3|--lv2 [--release] [-plug <crate> [<crate>...]]"
+            "usage: cargo aura install --clap|--vst3|--lv2 [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
         );
         return ExitCode::FAILURE;
     }
@@ -1232,6 +1246,10 @@ fn cmd_install(args: &[String]) -> ExitCode {
             if parsed.release {
                 build_args.push("--release".into());
             }
+            if let Some(backend) = parsed.backend {
+                build_args.push("--backend".into());
+                build_args.push(backend.as_flag().into());
+            }
             build_args.extend(parsed.rest.clone());
             if cmd_build(&build_args) != ExitCode::SUCCESS {
                 return ExitCode::FAILURE;
@@ -1242,7 +1260,14 @@ fn cmd_install(args: &[String]) -> ExitCode {
                 eprintln!("hint: run from a plugin crate, or use -plug <crate> [<crate>...]");
                 return ExitCode::FAILURE;
             };
-            return install_formats(&pkg, &target_dir, profile, &parsed.formats, parsed.hot);
+            return install_formats(
+                &pkg,
+                &target_dir,
+                profile,
+                &parsed.formats,
+                parsed.backend,
+                parsed.hot,
+            );
         }
         workspace_plugins
     } else {
@@ -1257,12 +1282,22 @@ fn cmd_install(args: &[String]) -> ExitCode {
         if parsed.release {
             build_args.push("--release".into());
         }
+        if let Some(backend) = parsed.backend {
+            build_args.push("--backend".into());
+            build_args.push(backend.as_flag().into());
+        }
         build_args.extend(parsed.rest.clone());
         if cmd_build(&build_args) != ExitCode::SUCCESS {
             return ExitCode::FAILURE;
         }
-        if install_formats(plugin, &target_dir, profile, &parsed.formats, parsed.hot)
-            != ExitCode::SUCCESS
+        if install_formats(
+            plugin,
+            &target_dir,
+            profile,
+            &parsed.formats,
+            parsed.backend,
+            parsed.hot,
+        ) != ExitCode::SUCCESS
         {
             return ExitCode::FAILURE;
         }
@@ -1275,13 +1310,14 @@ fn install_formats(
     target_dir: &Path,
     profile: &str,
     features: &[String],
+    backend: Option<RendererBackend>,
     hot: bool,
 ) -> ExitCode {
     for feat in features {
         let res = match feat.as_str() {
-            "clap" => install_clap(pkg, target_dir, profile, hot),
-            "vst3" => install_vst3(pkg, target_dir, profile),
-            "lv2" => install_lv2(pkg, target_dir, profile),
+            "clap" => install_clap(pkg, target_dir, profile, backend, hot),
+            "vst3" => install_vst3(pkg, target_dir, profile, backend),
+            "lv2" => install_lv2(pkg, target_dir, profile, backend),
             _ => Ok(()),
         };
         if let Err(e) = res {
@@ -1292,7 +1328,13 @@ fn install_formats(
     ExitCode::SUCCESS
 }
 
-fn install_clap(pkg: &str, target_dir: &Path, profile: &str, hot: bool) -> Result<(), String> {
+fn install_clap(
+    pkg: &str,
+    target_dir: &Path,
+    profile: &str,
+    backend: Option<RendererBackend>,
+    hot: bool,
+) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
         return Err(format!("no build dir {}", dir.display()));
@@ -1320,7 +1362,7 @@ fn install_clap(pkg: &str, target_dir: &Path, profile: &str, hot: bool) -> Resul
         )
     })?;
 
-    let display = plugin_display_name(pkg);
+    let display = plugin_artifact_name(&plugin_display_name(pkg), backend);
 
     if hot {
         return install_clap_hot(src, &dest_root, &display, profile);
@@ -1550,7 +1592,12 @@ fn remove_path_all(path: &Path) -> Result<(), String> {
 /// <name>.vst3/Contents/<arch>/<name>.vst3   # renamed cdylib
 /// ```
 /// Arch folder follows Steinberg: `x86_64-win`, `x86_64-linux`, `MacOS`, …
-fn install_vst3(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
+fn install_vst3(
+    pkg: &str,
+    target_dir: &Path,
+    profile: &str,
+    backend: Option<RendererBackend>,
+) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
         return Err(format!("no build dir {}", dir.display()));
@@ -1568,7 +1615,7 @@ fn install_vst3(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), Strin
             )
         })?;
 
-    let display = plugin_display_name(pkg);
+    let display = plugin_artifact_name(&plugin_display_name(pkg), backend);
     let dest_root = resolve_install_dir(InstallFormat::Vst3)?;
     let bundle = dest_root.join(format!("{display}.vst3"));
     let arch_dir = bundle.join("Contents").join(vst3_arch_folder());
@@ -1594,7 +1641,12 @@ fn install_vst3(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), Strin
 ///   plugin.ttl
 ///   <binary>          # package stem, platform library name
 /// ```
-fn install_lv2(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
+fn install_lv2(
+    pkg: &str,
+    target_dir: &Path,
+    profile: &str,
+    backend: Option<RendererBackend>,
+) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
         return Err(format!("no build dir {}", dir.display()));
@@ -1628,7 +1680,7 @@ fn install_lv2(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String
     // Practical v1: regenerate via `aura_lv2` types by embedding a small
     // template. smoke-gain has gain id=1 -24..24. Multi-param plugins get
     // ports listed in aura.toml later.
-    let display = plugin_display_name(pkg);
+    let display = plugin_artifact_name(&plugin_display_name(pkg), backend);
     let dest_root = resolve_install_dir(InstallFormat::Lv2)?;
     let bundle = dest_root.join(format!("{display}.lv2"));
     fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
@@ -1650,7 +1702,7 @@ fn install_lv2(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String
         // Fallback template (stereo FX + optional gain control) — good enough
         // for smoke-gain; authors can place `{pkg}-lv2-ttl/` after a future
         // `cargo aura lv2-ttl` command.
-        lv2_fallback_ttl(pkg, &binary_name)
+        lv2_fallback_ttl(pkg, &plugin_artifact_name(pkg, backend), &binary_name)
     };
 
     // Rewrite binary name in manifest if the fallback used a placeholder.
@@ -1668,8 +1720,8 @@ fn install_lv2(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String
 
 /// Minimal stereo-FX TTL when no build-time sidecar exists.
 #[allow(clippy::needless_raw_string_hashes, clippy::uninlined_format_args)]
-fn lv2_fallback_ttl(pkg: &str, binary_name: &str) -> (String, String) {
-    let uri = format!("https://lx-audiolabs.com/lv2/{pkg}");
+fn lv2_fallback_ttl(name: &str, uri_id: &str, binary_name: &str) -> (String, String) {
+    let uri = format!("https://lx-audiolabs.com/lv2/{uri_id}");
     let manifest = format!(
         "\
 @prefix lv2:  <http://lv2plug.in/ns/lv2core#> .
@@ -1691,7 +1743,7 @@ fn lv2_fallback_ttl(pkg: &str, binary_name: &str) -> (String, String) {
 
 <{uri}>
     a lv2:Plugin, lv2:AmplifierPlugin ;
-    doap:name \"{pkg}\" ;
+    doap:name \"{name}\" ;
     doap:license <https://spdx.org/licenses/GPL-3.0-or-later> ;
     lv2:optionalFeature lv2:hardRTCapable ;
     lv2:extensionData state:interface ;
@@ -2230,6 +2282,39 @@ fn metadata_target_dir() -> Option<PathBuf> {
     Some(PathBuf::from(rest[..end].replace("\\\\", "\\")))
 }
 
+/// `FemtoVG` renderer compiled into a plugin (exactly one per binary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RendererBackend {
+    Wgpu,
+    Gl,
+}
+
+impl RendererBackend {
+    fn parse(s: &str) -> Result<Self, String> {
+        match s {
+            "wgpu" | "femtovg-wgpu" | "gpu" => Ok(Self::Wgpu),
+            "gl" | "opengl" | "femtovg-gl" | "femtovg" => Ok(Self::Gl),
+            other => Err(format!(
+                "unknown renderer backend '{other}' (supported: wgpu, gl)"
+            )),
+        }
+    }
+
+    fn as_flag(self) -> &'static str {
+        match self {
+            Self::Wgpu => "wgpu",
+            Self::Gl => "gl",
+        }
+    }
+
+    fn feature(self) -> &'static str {
+        match self {
+            Self::Wgpu => "backend-wgpu",
+            Self::Gl => "backend-gl",
+        }
+    }
+}
+
 /// Parsed `build` / `install` args.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct BuildArgs {
@@ -2241,8 +2326,39 @@ struct BuildArgs {
     /// Plugins selected via `-plug <name> [<name> ...]`. Empty means
     /// "current crate" (legacy single-crate behaviour).
     plugins: Vec<String>,
+    /// Compile-time renderer. `None` = crate defaults (wgpu for new UI plugins).
+    backend: Option<RendererBackend>,
     /// Anything else left over.
     rest: Vec<String>,
+}
+
+fn cargo_feature_args(formats: &[String], backend: Option<RendererBackend>) -> Vec<String> {
+    let mut feats: Vec<String> = formats.to_vec();
+    if let Some(backend) = backend {
+        // `--backend gl` uses --no-default-features, so keep clap if the caller
+        // omitted --clap/--vst3/--lv2.
+        if feats.is_empty() {
+            feats.push("clap".into());
+        }
+        feats.push(backend.feature().into());
+    }
+    if feats.is_empty() {
+        return Vec::new();
+    }
+    let joined = feats.join(",");
+    if backend == Some(RendererBackend::Gl) {
+        vec!["--no-default-features".into(), "--features".into(), joined]
+    } else {
+        vec!["--features".into(), joined]
+    }
+}
+
+fn plugin_artifact_name(display: &str, backend: Option<RendererBackend>) -> String {
+    if backend == Some(RendererBackend::Gl) && !display.ends_with("-gl") {
+        format!("{display}-gl")
+    } else {
+        display.to_string()
+    }
 }
 
 /// Parse `build` / `install` flags plus the `-plug <crate> [<crate>...]`
@@ -2254,6 +2370,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
     let mut release = false;
     let mut hot = false;
     let mut plugins = Vec::new();
+    let mut backend = None;
     let mut rest = Vec::new();
 
     let mut i = 0;
@@ -2265,6 +2382,16 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
             "--lv2" => formats.push("lv2".into()),
             "--release" => release = true,
             "--hot" => hot = true,
+            "--backend" => {
+                i += 1;
+                let value = args
+                    .get(i)
+                    .ok_or_else(|| "--backend needs wgpu or gl".to_string())?;
+                if backend.is_some() {
+                    return Err("--backend given more than once".into());
+                }
+                backend = Some(RendererBackend::parse(value)?);
+            }
             "-plug" => {
                 i += 1;
                 let start = i;
@@ -2277,6 +2404,13 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
                 }
                 continue;
             }
+            other if other.starts_with("--backend=") => {
+                let value = other.trim_start_matches("--backend=");
+                if backend.is_some() {
+                    return Err("--backend given more than once".into());
+                }
+                backend = Some(RendererBackend::parse(value)?);
+            }
             other => rest.push(other.to_string()),
         }
         i += 1;
@@ -2287,6 +2421,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
         release,
         hot,
         plugins,
+        backend,
         rest,
     })
 }
@@ -2478,6 +2613,81 @@ mod tests {
         assert_eq!(p.formats, vec!["clap"]);
         assert_eq!(p.plugins, vec!["aether"]);
         assert_eq!(p.rest, vec!["--target", "x86_64-unknown-linux-gnu"]);
+        assert_eq!(p.backend, None);
+    }
+
+    #[test]
+    fn parse_build_args_backend_gl() {
+        let p = parse_build_args(&["--clap".into(), "--backend".into(), "gl".into()]).unwrap();
+        assert_eq!(p.backend, Some(RendererBackend::Gl));
+        assert_eq!(p.formats, vec!["clap"]);
+        assert_eq!(p.rest, Vec::<String>::new());
+    }
+
+    #[test]
+    fn parse_build_args_backend_equals_and_aliases() {
+        let p = parse_build_args(&["--backend=opengl".into()]).unwrap();
+        assert_eq!(p.backend, Some(RendererBackend::Gl));
+        let p = parse_build_args(&["--backend".into(), "femtovg-wgpu".into()]).unwrap();
+        assert_eq!(p.backend, Some(RendererBackend::Wgpu));
+    }
+
+    #[test]
+    fn parse_build_args_unknown_backend_errors() {
+        let err = parse_build_args(&["--backend".into(), "skia".into()]).unwrap_err();
+        assert!(err.contains("skia"), "{err}");
+    }
+
+    #[test]
+    fn parse_build_args_backend_needs_value() {
+        assert!(parse_build_args(&["--backend".into()]).is_err());
+    }
+
+    #[test]
+    fn plugin_artifact_name_gl_suffix() {
+        assert_eq!(plugin_artifact_name("Smoke Gain", None), "Smoke Gain");
+        assert_eq!(
+            plugin_artifact_name("Smoke Gain", Some(RendererBackend::Wgpu)),
+            "Smoke Gain"
+        );
+        assert_eq!(
+            plugin_artifact_name("Smoke Gain", Some(RendererBackend::Gl)),
+            "Smoke Gain-gl"
+        );
+        assert_eq!(
+            plugin_artifact_name("Smoke Gain-gl", Some(RendererBackend::Gl)),
+            "Smoke Gain-gl"
+        );
+    }
+
+    #[test]
+    fn cargo_feature_args_gl_disables_defaults() {
+        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Gl));
+        assert_eq!(
+            args,
+            vec!["--no-default-features", "--features", "clap,backend-gl"]
+        );
+    }
+
+    #[test]
+    fn cargo_feature_args_wgpu_keeps_defaults() {
+        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Wgpu));
+        assert_eq!(args, vec!["--features", "clap,backend-wgpu"]);
+    }
+
+    #[test]
+    fn cargo_feature_args_none_is_formats_only() {
+        let args = cargo_feature_args(&["clap".into(), "vst3".into()], None);
+        assert_eq!(args, vec!["--features", "clap,vst3"]);
+    }
+
+    #[test]
+    fn cargo_feature_args_gl_without_format_keeps_clap() {
+        let args = cargo_feature_args(&[], Some(RendererBackend::Gl));
+        assert_eq!(
+            args,
+            vec!["--no-default-features", "--features", "clap,backend-gl"]
+        );
     }
 
     #[test]
@@ -2545,6 +2755,22 @@ category = "analyzer"
         assert_eq!(
             rebuild_args(&p),
             vec!["--clap", "--release", "--hot", "-plug", "smoke-gain"]
+        );
+    }
+
+    #[test]
+    fn rebuild_args_includes_backend() {
+        let p = parse_build_args(&[
+            "--clap".into(),
+            "--backend".into(),
+            "gl".into(),
+            "-plug".into(),
+            "smoke-gain".into(),
+        ])
+        .unwrap();
+        assert_eq!(
+            rebuild_args(&p),
+            vec!["--clap", "--backend", "gl", "-plug", "smoke-gain"]
         );
     }
 }

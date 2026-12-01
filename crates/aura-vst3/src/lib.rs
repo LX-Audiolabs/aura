@@ -208,17 +208,13 @@ pub fn tuid_bytes(id: &str) -> [u8; 16] {
 }
 
 /// Class TUID for `L`, derived from `vst3_id` (fallback `clap_id`).
-/// Cached per monomorphization.
+/// OpenGL builds (`backend-gl`) hash the `-gl`-suffixed id so both variants
+/// get distinct CIDs. Cached per monomorphization.
 fn class_id<L: PluginLogic>() -> TUID {
     static CELL: OnceLock<TUID> = OnceLock::new();
     *CELL.get_or_init(|| {
-        let info = L::info();
-        let id = if info.vst3_id.is_empty() {
-            info.clap_id
-        } else {
-            info.vst3_id
-        };
-        tuid_bytes(id).map(|b| b as c_char)
+        let id = L::info().vst3_id_for(cfg!(feature = "backend-gl"));
+        tuid_bytes(&id).map(|b| b as c_char)
     })
 }
 
@@ -1723,6 +1719,15 @@ mod tests {
         );
         // Never the all-zero TUID for a non-empty string.
         assert!(tuid_bytes("com.lxaudiolabs.gain").iter().any(|b| *b != 0));
+    }
+
+    #[test]
+    fn tuid_gl_suffix_differs_from_base() {
+        assert_ne!(
+            tuid_bytes("com.lx.gain"),
+            tuid_bytes("com.lx.gain-gl"),
+            "OpenGL ship must get a distinct VST3 CID"
+        );
     }
 }
 

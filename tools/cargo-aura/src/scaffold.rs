@@ -124,7 +124,10 @@ pub fn files(spec: &ScaffoldSpec) -> Vec<(String, String)> {
 
     // Format features beyond the always-on CLAP.
     // Package keys are lx-aura-*; Rust lib names stay aura / aura_editor / …
-    let mut feature_lines = String::from("default = [\"clap\"]\nclap = [\"lx-aura/clap\"]\n");
+    // wgpu is the default renderer; `--backend gl` rebuilds with backend-gl
+    // (`--no-default-features`) so both binaries can coexist.
+    let mut feature_lines =
+        String::from("default = [\"clap\", \"backend-wgpu\"]\nclap = [\"lx-aura/clap\"]\n");
     let mut human: Vec<&str> = vec!["CLAP"];
     let mut flags = String::from("--clap");
     for f in &spec.formats {
@@ -136,6 +139,9 @@ pub fn files(spec: &ScaffoldSpec) -> Vec<(String, String)> {
         });
         let _ = write!(flags, " --{f}");
     }
+    feature_lines.push_str("backend-wgpu = [\"lx-aura-editor/backend-femtovg-wgpu\"]\n");
+    feature_lines
+        .push_str("backend-gl = [\"lx-aura-editor/backend-femtovg-gl\", \"lx-aura/backend-gl\"]\n");
     let formats_doc = human.join(" + ");
 
     let mut cargo_toml = format!(
@@ -157,7 +163,7 @@ crate-type = ["cdylib", "lib"]
 {feature_lines}
 [dependencies]
 lx-aura = {{ path = "{}/crates/aura" }}
-lx-aura-editor = {{ path = "{}/crates/aura-editor", features = ["backend-femtovg"] }}
+lx-aura-editor = {{ path = "{}/crates/aura-editor", default-features = false }}
 slint = {{ version = "=1.17.1", default-features = false, features = ["std", "compat-1-2"] }}
 
 [build-dependencies]
@@ -1756,6 +1762,16 @@ mod tests {
         assert!(cargo.contains("lx-aura-editor = {"), "{cargo}");
         assert!(cargo.contains("lx-aura-build = {"), "{cargo}");
         assert!(cargo.contains("name = \"my-plug\""), "{cargo}");
+        assert!(
+            cargo.contains("backend-wgpu = [\"lx-aura-editor/backend-femtovg-wgpu\"]"),
+            "{cargo}"
+        );
+        assert!(cargo.contains("lx-aura/backend-gl"), "{cargo}");
+        assert!(cargo.contains("default-features = false"), "{cargo}");
+        assert!(
+            cargo.contains("default = [\"clap\", \"backend-wgpu\"]"),
+            "{cargo}"
+        );
     }
 
     #[test]

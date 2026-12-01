@@ -82,4 +82,93 @@ impl PluginInfo {
             supports_tuning: false,
         }
     }
+
+    /// Host identity for CLAP. OpenGL builds append `-gl` so wgpu and GL
+    /// variants can sit in the same plugin folder without colliding.
+    #[must_use]
+    pub fn clap_id_for(&self, opengl: bool) -> String {
+        with_gl_suffix(self.clap_id, opengl)
+    }
+
+    /// Host identity for LV2. Empty `lv2_uri` falls back to
+    /// `https://lx-audiolabs.com/lv2/<bundle_id>`, then applies the same `-gl`
+    /// suffix rule as [`Self::clap_id_for`].
+    #[must_use]
+    pub fn lv2_uri_for(&self, opengl: bool) -> String {
+        let base = if self.lv2_uri.is_empty() {
+            format!("https://lx-audiolabs.com/lv2/{}", self.bundle_id)
+        } else {
+            self.lv2_uri.to_string()
+        };
+        with_gl_suffix(&base, opengl)
+    }
+
+    /// Host identity seed for VST3 TUID hashing. Prefers `vst3_id`, else
+    /// `clap_id`. OpenGL builds append `-gl` so wgpu/GL get distinct CIDs.
+    #[must_use]
+    pub fn vst3_id_for(&self, opengl: bool) -> String {
+        let base = if self.vst3_id.is_empty() {
+            self.clap_id
+        } else {
+            self.vst3_id
+        };
+        with_gl_suffix(base, opengl)
+    }
+}
+
+/// Append `-gl` when `opengl` is set and the id does not already end with it.
+#[must_use]
+fn with_gl_suffix(id: &str, opengl: bool) -> String {
+    if opengl && !id.ends_with("-gl") {
+        format!("{id}-gl")
+    } else {
+        id.to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn with_gl_suffix_only_when_requested() {
+        assert_eq!(with_gl_suffix("com.lx.gain", false), "com.lx.gain");
+        assert_eq!(with_gl_suffix("com.lx.gain", true), "com.lx.gain-gl");
+        assert_eq!(with_gl_suffix("com.lx.gain-gl", true), "com.lx.gain-gl");
+    }
+
+    #[test]
+    fn clap_id_for_opengl() {
+        let info = PluginInfo::new("Gain", "LX", "1", "com.lx.gain");
+        assert_eq!(info.clap_id_for(false), "com.lx.gain");
+        assert_eq!(info.clap_id_for(true), "com.lx.gain-gl");
+    }
+
+    #[test]
+    fn lv2_uri_for_opengl_fallback_and_explicit() {
+        let mut info = PluginInfo::new("X", "V", "0.1", "my-plug");
+        assert_eq!(
+            info.lv2_uri_for(false),
+            "https://lx-audiolabs.com/lv2/my-plug"
+        );
+        assert_eq!(
+            info.lv2_uri_for(true),
+            "https://lx-audiolabs.com/lv2/my-plug-gl"
+        );
+        info.lv2_uri = "https://example.com/lv2/x";
+        assert_eq!(info.lv2_uri_for(true), "https://example.com/lv2/x-gl");
+    }
+
+    #[test]
+    fn vst3_id_for_prefers_vst3_id_then_clap_id() {
+        let mut info = PluginInfo::new("Gain", "LX", "1", "com.lx.gain");
+        // empty vst3_id → clap_id / bundle_id
+        assert_eq!(info.vst3_id_for(false), "com.lx.gain");
+        assert_eq!(info.vst3_id_for(true), "com.lx.gain-gl");
+        info.vst3_id = "com.lx.gain.vst3";
+        assert_eq!(info.vst3_id_for(false), "com.lx.gain.vst3");
+        assert_eq!(info.vst3_id_for(true), "com.lx.gain.vst3-gl");
+        info.vst3_id = "com.lx.gain.vst3-gl";
+        assert_eq!(info.vst3_id_for(true), "com.lx.gain.vst3-gl");
+    }
 }

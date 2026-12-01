@@ -3,7 +3,7 @@ name = "lx-aura-baseview"
 version.workspace = true
 edition.workspace = true
 license = "MIT"
-description = "AURA Slint + baseview window stack (FemtoVG-GL / FemtoVG-WGPU / Skia / software)"
+description = "AURA Slint + baseview window stack (FemtoVG-WGPU / FemtoVG-GL / Skia / software)"
 repository.workspace = true
 homepage.workspace = true
 authors.workspace = true
@@ -32,7 +32,7 @@ wgpu = { workspace = true, optional = true }
 pollster = { version = "1.0", optional = true }
 
 [features]
-default = ["backend-femtovg-gl"]
+default = ["backend-femtovg-wgpu"]
 # Canonical backends (exactly one):
 backend-femtovg-gl = ["slint/renderer-femtovg", "baseview/opengl"]
 backend-femtovg-wgpu = [
@@ -50,7 +50,7 @@ backend-wgpu = ["backend-software"]
 backend-wgpu-vulkan = ["backend-software"]
 
 [package.metadata.docs.rs]
-features = ["backend-femtovg-gl"]
+features = ["backend-femtovg-wgpu"]
 
 [lints]
 workspace = true

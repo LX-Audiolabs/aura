@@ -31,7 +31,7 @@ paste = "1"
 i-slint-common = { version = "=1.19.1", features = ["fontconfig-dlopen"] }
 
 [features]
-default = ["backend-femtovg-gl"]
+default = ["backend-femtovg-wgpu"]
 backend-femtovg-gl = ["lx-aura-baseview/backend-femtovg-gl"]
 backend-femtovg-wgpu = ["lx-aura-baseview/backend-femtovg-wgpu"]
 backend-skia = ["lx-aura-baseview/backend-skia"]
@@ -41,7 +41,7 @@ backend-wgpu = ["lx-aura-baseview/backend-wgpu"]
 backend-wgpu-vulkan = ["lx-aura-baseview/backend-wgpu-vulkan"]
 
 [package.metadata.docs.rs]
-features = ["backend-femtovg-gl"]
+features = ["backend-femtovg-wgpu"]
 
 [lints]
 workspace = true

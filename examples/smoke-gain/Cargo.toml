@@ -10,14 +10,16 @@ description = "AURA in-tree CLAP smoke — stereo gain"
 crate-type = ["cdylib", "lib"]
 
 [features]
-default = ["clap"]
+default = ["clap", "backend-wgpu"]
 clap = ["lx-aura/clap"]
 vst3 = ["lx-aura/vst3"]
 lv2 = ["lx-aura/lv2"]
+backend-wgpu = ["lx-aura-editor/backend-femtovg-wgpu"]
+backend-gl = ["lx-aura-editor/backend-femtovg-gl", "lx-aura/backend-gl"]
 
 [dependencies]
 lx-aura = { workspace = true }
-lx-aura-editor = { workspace = true, features = ["backend-femtovg"] }
+lx-aura-editor = { workspace = true, default-features = false }
 slint = { workspace = true }
 
 [build-dependencies]

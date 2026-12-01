@@ -176,7 +176,11 @@ fn discovery_names<L: PluginLogic>() -> &'static DiscoveryNames {
     static CELL: OnceLock<DiscoveryNames> = OnceLock::new();
     CELL.get_or_init(|| {
         let info = L::info();
-        let id = CString::new(format!("{}.presets", info.clap_id)).unwrap_or_default();
+        let id = CString::new(format!(
+            "{}.presets",
+            info.clap_id_for(cfg!(feature = "backend-gl"))
+        ))
+        .unwrap_or_default();
         let name = CString::new(format!("{} presets", info.name)).unwrap_or_default();
         let vendor = CString::new(info.vendor).unwrap_or_default();
         let desc = clap_preset_discovery_provider_descriptor {
@@ -323,7 +327,8 @@ unsafe extern "C" fn provider_get_metadata<L: PluginLogic>(
 
     let info = L::info();
     let abi = CString::new("clap").unwrap_or_default();
-    let plugin_id = CString::new(info.clap_id).unwrap_or_default();
+    let plugin_id =
+        CString::new(info.clap_id_for(cfg!(feature = "backend-gl"))).unwrap_or_default();
     let uid = clap_universal_plugin_id {
         abi: abi.as_ptr(),
         id: plugin_id.as_ptr(),

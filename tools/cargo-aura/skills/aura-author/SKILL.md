@@ -110,9 +110,10 @@ voice-info + Bitwig Voice Stack), `supports_tuning`.
 
 ## UI (if any)
 
-Slint only, via `lx-aura-baseview` + `lx-aura-editor`. Pick **exactly one**
-renderer backend feature (`backend-femtovg-gl` default, `-wgpu`, `-skia`,
-`-software`). UI reads snapshots only — never write DSP state from the editor.
+Slint only, via `lx-aura-baseview` + `lx-aura-editor`. Plugins default to wgpu
+(`backend-wgpu`). OpenGL fallback binary: `cargo aura build --backend gl`
+(`Name-gl.{clap,vst3,lv2}`, different host IDs). Exactly one renderer per binary.
+UI reads snapshots only — never write DSP state from the editor.
 Details → `aura-ui` skill.
 
 ## cargo-aura workflow

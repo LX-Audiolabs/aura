@@ -89,9 +89,10 @@ plus CLAP-only hooks (`note_names`, `remote_control_pages`, `on_param_mapping`,
 ## Exclusive backend features (gotcha)
 
 `aura-baseview` / `aura-editor` require **exactly one** renderer backend
-(`backend-femtovg-gl` default, `-wgpu`, `-skia`, `-software`). Tools that
+(`backend-femtovg-wgpu` default, `-gl`, `-skia`, `-software`). Tools that
 enable all features (`cargo semver-checks`, `--all-features`) trip their
 `compile_error!`. Use `--default-features` for semver-checks.
+Plugin ships: `cargo aura build --clap` (wgpu) or `--backend gl` (`Name-gl.{clap,vst3,lv2}`).
 
 ## cargo-aura CLI
 
