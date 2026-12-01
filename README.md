@@ -12,14 +12,13 @@ Runtime + formats + build + CLI live here.
 
 Published API baseline: **0.15.0** ([crates.io](https://crates.io/crates/lx-aura/0.15.0)).
 The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.15.0/aura/) is
-canonical; the Rust example below targets that release and was also checked
-against the **0.15.0** release source on **2026-11-28**. Repository quickstart and smoke
-examples use the checkout, including release changes and any subsequent `[Unreleased]` work in
-[CHANGELOG.md](CHANGELOG.md).
+canonical for that release. Repository workspace is **0.16.0** (local; not yet on
+crates.io) — see migration notes under `[0.16.0]` in [CHANGELOG.md](CHANGELOG.md).
+Quickstart and smoke examples follow the checkout.
 
 | | |
 |--|--|
-| **Status** | **0.15.0 released** — see migration notes in [CHANGELOG.md](CHANGELOG.md); framework used in production LX plugins ([lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins)) |
+| **Status** | **0.16.0 workspace** (wgpu default, dual GL ship path) — crates.io still **0.15.0**; production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
 | **Dependency** | `lx-aura` / `lx-aura-*` published to crates.io; `aura-host` / `aura-hot` / examples path-only (`publish = false`) |
 | **License** | [GPL-3.0-or-later](./LICENSE) |
 | **Rust** | 1.95+ MSRV (stable channel in `rust-toolchain.toml`), edition 2024 |
@@ -193,7 +192,7 @@ cargo aura doctor
 version string does not prove its source commit; record the installation revision
 when updating the fork. The pin above is a tooling baseline, not an automatic
 update policy. Reinstall `cargo-aura` from this checkout if an older installed
-CLI does not have the command. The published framework API baseline is 0.15.0.
+CLI does not have the command. Published crates.io baseline is 0.15.0; this checkout is 0.16.0.
 
 ### Build / test the framework
 
@@ -317,7 +316,7 @@ local crate docs (`cargo doc -p lx-aura --features clap --open`), and
 | Latency / remote-controls / tail / render | done |
 | VST3 (Win/mac) | done (host smoke) |
 | LV2 (Linux) process + UI extension | done (UI host smoke depends on host) |
-| crates.io publish | **0.15.0** published (`lx-aura` and 12 supporting crates) |
+| crates.io publish | **0.15.0** published; workspace **0.16.0** local (`lx-aura` and 12 supporting crates) |
 | `clap.preset-load` + factory discovery | done (`factory_presets`) |
 | Poly mod / note expression | done (CLAP → `ProcessContext.notes`; `NoteVoiceTable` + `NOTE_END`) |
 | Native MIDI 2 process | done (`ProcessContext.ump` / `ump_out`; 7-bit `midi` remains) |

@@ -1,8 +1,9 @@
 # CLAP Guide for AURA
 
-API baseline: **AURA 0.15.0** (published).
-Repository workspace: **0.15.0**; migration notes under `[0.15.0]` in
-[CHANGELOG.md](CHANGELOG.md). Checked against release source and registry on **2026-11-28**.
+Published API baseline: **AURA 0.15.0** (crates.io).
+Repository workspace: **0.16.0** (local); migration notes under `[0.16.0]` in
+[CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-11-28**; workspace
+bump **2026-12-01**.
 
 The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.15.0/aura/)
 is canonical for the published API. This guide uses the same parameter macro and
@@ -170,7 +171,7 @@ testing; implemented callbacks do not establish compatibility across all hosts.
 AURA implements a selected CLAP surface, not every CLAP extension.
 The [support matrix](CLAP-SUPPORT.md) covers the locked bindings' extension set,
 exposure conditions, implementation limits, local tests, and host evidence for
-the 0.15.0 release. Unsupported does not automatically mean planned.
+the published 0.15.0 release (workspace is 0.16.0). Unsupported does not automatically mean planned.
 These author hooks describe implementation entry points, not a host certification matrix:
 
 | Capability | Author API / condition |

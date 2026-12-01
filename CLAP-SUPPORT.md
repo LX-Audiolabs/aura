@@ -1,8 +1,9 @@
 # CLAP support matrix
 
-Implementation snapshot: **AURA 0.15.0**, published and checked **2026-11-28**.
-This page describes the release source; it is not a certification of every
-extension or host.
+Implementation snapshot: published **AURA 0.15.0** (checked **2026-11-28**);
+repository workspace **0.16.0** (renderer default flip + dual ship path).
+This page describes CLAP coverage against the published baseline unless noted;
+it is not a certification of every extension or host.
 
 Scope: the stable and draft extension modules shipped by the locked
 `clap-sys 0.6.0` bindings (CLAP 1.2.10), plus factories and core events.
@@ -111,7 +112,7 @@ behavior are not established by these runs.
 
 | Host | Loads | Automation/modulation | Save/reload | Multiple instances | Evidence |
 |------|-------|-----------------------|-------------|--------------------|----------|
-| Bitwig | Historical report | Historical mono/poly-mod, note expressions and note-FX; automation/PDC not fully recorded | Not freshly verified | Not freshly verified | Existing smoke checklist dated 2026-08-28; not rerun for 0.15.0 |
+| Bitwig | Historical report | Historical mono/poly-mod, note expressions and note-FX; automation/PDC not fully recorded | Not freshly verified | Not freshly verified | Existing smoke checklist dated 2026-08-28; not rerun for 0.15.0/0.16.0 |
 | REAPER | Not verified | Not verified | Not verified | Not verified | No recorded run for this snapshot |
 | Ardour | Not verified | Not verified | Not verified | Not verified | No recorded run for this snapshot |
 | Carla | Not verified | Not verified | Not verified | Not verified | No recorded run for this snapshot |

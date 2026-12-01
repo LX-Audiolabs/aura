@@ -80,7 +80,7 @@ compatibility depends on the tool version. See the
 [tool documentation](https://github.com/obi1kenobi/cargo-semver-checks).
 
 Default features avoid mutually exclusive renderer backends. This checks the
-default FemtoVG-GL UI path, not wgpu/Skia/software, and the umbrella's default DSP
+default FemtoVG-wgpu UI path, not GL/Skia/software, and the umbrella's default DSP
 surface, not its optional `clap`/`vst3`/`lv2` re-exports. Publishable format crates
 are checked directly; `publish = false` crates and examples are excluded by the
 tool. This is a Rust API check, not a test of sound, saved states, host behavior,

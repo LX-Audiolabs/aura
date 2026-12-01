@@ -7,6 +7,41 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.0] - 2026-12-01
+
+### Migration from 0.15.x
+
+- Update `lx-aura` / `lx-aura-*` together from `0.15` to `0.16`. Path
+  dependencies that pin `version = "0.15.0"` need the same bump. Refresh the
+  consumer lockfile when using crates.io; path checkouts already resolve via
+  the workspace version.
+- **Default UI backend is wgpu**, not OpenGL.
+  `lx-aura-baseview` / `lx-aura-editor` default feature is now
+  `backend-femtovg-wgpu`. Downstream UI plugins must keep
+  `default-features = false` on the editor and select exactly one backend:
+  - wgpu (default ship path): feature `backend-wgpu` on the plugin crate,
+    forwarded to `lx-aura-editor/backend-femtovg-wgpu`
+  - OpenGL alternate: feature `backend-gl` → `backend-femtovg-gl`, plus
+    `lx-aura/backend-gl` when shipping CLAP/VST3/LV2 so host IDs get the
+    `-gl` suffix
+  Enabling both backends on one target fails at compile time.
+- Build/install both variants from one source:
+  `cargo aura build --clap` (wgpu) and
+  `cargo aura build --clap --backend gl` (OpenGL).
+  GL artifacts are `Name-gl.clap` / `Name-gl.vst3` / `{name}-gl.lv2` with
+  distinct `clap_id`, VST3 TUID seed, and LV2 URI. Treat them as separate
+  host plugins forever (session/automation keys differ).
+- There is **no runtime** wgpu↔GL fallback and no second codebase.
+- Vendor / LV2 base URL is `https://lx-audiolabs.dev` (was `.com`). Existing
+  LV2 hosts that already scanned the old URI need a manual migrate or both
+  URIs during transition. Wire IDs `com.lx-audiolabs.*` are unchanged.
+- `ParamEventQueue` is no longer `RefUnwindSafe`. Do not hold it across
+  unwind boundaries that required that auto-trait; the queue remains usable
+  on the audio/main paths as before.
+- Semver-checks with default features no longer see the GL-only modules
+  (`open_gl_interface`, `GlInitError`, …). Those stay behind
+  `backend-femtovg-gl`.
+
 ### Added
 
 - Compile-time renderer switch: `cargo aura build --backend wgpu|gl`.
@@ -717,7 +752,9 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.14.7...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...HEAD
+[0.16.0]: https://github.com/LX-Audiolabs/aura/compare/v0.15.0...v0.16.0
+[0.15.0]: https://github.com/LX-Audiolabs/aura/compare/v0.14.7...v0.15.0
 [0.14.7]: https://github.com/LX-Audiolabs/aura/compare/v0.14.6...v0.14.7
 [0.14.6]: https://github.com/LX-Audiolabs/aura/compare/v0.14.5...v0.14.6
 [0.14.5]: https://github.com/LX-Audiolabs/aura/compare/v0.14.4...v0.14.5
