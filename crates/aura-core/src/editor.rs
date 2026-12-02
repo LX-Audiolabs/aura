@@ -23,6 +23,10 @@ unsafe impl Send for RawWindowHandle {}
 pub trait EditorBridge: Send + Sync {
     fn begin_edit(&self, id: u32);
     fn set_param(&self, id: u32, normalized: f64);
+    /// Notify the host of an ordered editor edit without changing the parameter
+    /// mirror. Products with their own command queue apply the edit separately.
+    /// `plain` is the actual value, not normalized. Default: no notification.
+    fn notify_param_edit(&self, _id: u32, _plain: f64) {}
     fn end_edit(&self, id: u32);
     fn get_param(&self, id: u32) -> f64;
     fn get_param_plain(&self, id: u32) -> f64;

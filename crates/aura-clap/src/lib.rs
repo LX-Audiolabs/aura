@@ -274,9 +274,17 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
         param_rescan_dirty: Arc::new(AtomicBool::new(false)),
     });
 
+    let handle = Box::new(InstanceHandle {
+        params: Arc::clone(&instance.params),
+        host,
+        processing: AtomicBool::new(false),
+        loaded_pending: AtomicBool::new(false),
+        dsp_busy: AtomicBool::new(false),
+        instance: std::cell::UnsafeCell::new(instance),
+    });
     let plugin = Box::new(clap_plugin {
         desc,
-        plugin_data: Box::into_raw(instance) as *mut c_void,
+        plugin_data: Box::into_raw(handle) as *mut c_void,
         init: Some(plugin_init::<L>),
         destroy: Some(plugin_destroy::<L>),
         activate: Some(plugin_activate::<L>),
@@ -357,6 +365,54 @@ fn descriptor<L: PluginLogic>() -> &'static clap_plugin_descriptor {
 // ---------------------------------------------------------------------------
 // Instance
 // ---------------------------------------------------------------------------
+
+/// Shared state callbacks never borrow the mutable audio runtime.
+struct InstanceHandle<L: PluginLogic> {
+    params: Arc<L::Params>,
+    host: *const clap_host,
+    processing: AtomicBool,
+    loaded_pending: AtomicBool,
+    dsp_busy: AtomicBool,
+    instance: std::cell::UnsafeCell<Box<Instance<L>>>,
+}
+
+struct DspAccess<'a>(&'a AtomicBool);
+impl Drop for DspAccess<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
+impl<L: PluginLogic> InstanceHandle<L> {
+    unsafe fn from_plugin<'a>(plugin: *const clap_plugin) -> Option<&'a Self> {
+        if plugin.is_null() {
+            return None;
+        }
+        unsafe { ((*plugin).plugin_data as *const Self).as_ref() }
+    }
+    fn try_dsp(&self) -> Option<DspAccess<'_>> {
+        self.dsp_busy
+            .compare_exchange(false, true, Ordering::Acquire, Ordering::Relaxed)
+            .ok()?;
+        Some(DspAccess(&self.dsp_busy))
+    }
+    fn apply_pending(&self, instance: &mut Instance<L>) {
+        if self.loaded_pending.swap(false, Ordering::AcqRel)
+            && let Some(state) = instance.state.as_mut()
+        {
+            L::apply_loaded_state(state, &self.params);
+        }
+    }
+    fn loaded(&self) {
+        self.loaded_pending.store(true, Ordering::Release);
+        if !self.processing.load(Ordering::Acquire)
+            && let Some(_access) = self.try_dsp()
+        {
+            // SAFETY: DSP access guard excludes start/process/stop/reset.
+            self.apply_pending(unsafe { &mut *self.instance.get() });
+        }
+    }
+}
 
 pub(crate) struct Instance<L: PluginLogic> {
     pub(crate) host: *const clap_host,
@@ -532,11 +588,9 @@ impl<L: PluginLogic> Instance<L> {
         if plugin.is_null() {
             return None;
         }
-        let data = unsafe { (*plugin).plugin_data as *mut Self };
-        if data.is_null() {
-            return None;
-        }
-        Some(unsafe { &mut *data })
+        let handle = unsafe { InstanceHandle::<L>::from_plugin(plugin) }?;
+        // SAFETY: caller obeys CLAP runtime thread/lifecycle exclusivity.
+        Some(unsafe { &mut *handle.instance.get() })
     }
 }
 
@@ -622,7 +676,7 @@ unsafe extern "C" fn plugin_destroy<L: PluginLogic>(plugin: *const clap_plugin) 
             return;
         }
         let plugin = unsafe { Box::from_raw(plugin.cast_mut()) };
-        drop(unsafe { Box::from_raw(data as *mut Instance<L>) });
+        drop(unsafe { Box::from_raw(data as *mut InstanceHandle<L>) });
         drop(plugin);
     });
 }
@@ -678,29 +732,51 @@ unsafe extern "C" fn plugin_deactivate<L: PluginLogic>(plugin: *const clap_plugi
 unsafe extern "C" fn plugin_start_processing<L: PluginLogic>(plugin: *const clap_plugin) -> bool {
     // Audio-thread lifecycle; fence for author hooks without logging.
     aura_core::host_fence::realtime_callback_with(false, || {
+        let Some(handle) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
+            return false;
+        };
+        let Some(_access) = handle.try_dsp() else {
+            return false;
+        };
         let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
             return false;
         };
+        handle.apply_pending(inst);
         if let Some(state) = inst.state.as_mut() {
             L::start_processing(state, &inst.params);
         }
+        handle.processing.store(true, Ordering::Release);
         true
     })
 }
 
 unsafe extern "C" fn plugin_stop_processing<L: PluginLogic>(plugin: *const clap_plugin) {
     aura_core::host_fence::realtime_callback_with((), || {
+        let Some(handle) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
+            return;
+        };
+        let Some(_access) = handle.try_dsp() else {
+            return;
+        };
         let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
             return;
         };
+        handle.apply_pending(inst);
         if let Some(state) = inst.state.as_mut() {
             L::stop_processing(state, &inst.params);
         }
+        handle.processing.store(false, Ordering::Release);
     });
 }
 
 unsafe extern "C" fn plugin_reset<L: PluginLogic>(plugin: *const clap_plugin) {
     host_callback("CLAP", "reset", || {
+        let Some(handle) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
+            return;
+        };
+        let Some(_access) = handle.try_dsp() else {
+            return;
+        };
         let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
             return;
         };
@@ -731,12 +807,19 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
     // Author `process` + buffer glue: never unwind into the host.
     aura_core::host_fence::realtime_callback_with(CLAP_PROCESS_ERROR, || {
         let _denormals = aura_core::process::FtzDazGuard::new();
+        let Some(handle) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
+            return CLAP_PROCESS_ERROR;
+        };
+        let Some(_access) = handle.try_dsp() else {
+            return CLAP_PROCESS_ERROR;
+        };
         let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
             return CLAP_PROCESS_ERROR;
         };
         if process.is_null() || !inst.active {
             return CLAP_PROCESS_ERROR;
         }
+        handle.apply_pending(inst);
         let process = unsafe { &*process };
         let frames = process.frames_count as usize;
         if frames == 0 {
@@ -2490,6 +2573,11 @@ impl ClapBridge {
 }
 
 impl EditorBridge for ClapBridge {
+    fn notify_param_edit(&self, id: u32, plain: f64) {
+        if plain.is_finite() {
+            self.events.push(ParamEvent::Value { id, plain });
+        }
+    }
     fn begin_edit(&self, id: u32) {
         self.events.push(ParamEvent::GestureBegin(id));
     }
@@ -2999,7 +3087,7 @@ unsafe extern "C" fn state_save<L: PluginLogic>(
     stream: *const clap_ostream,
 ) -> bool {
     host_callback_with("CLAP", "state_save", false, || {
-        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        let Some(inst) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
             return false;
         };
         if stream.is_null() {
@@ -3034,7 +3122,7 @@ unsafe extern "C" fn state_load<L: PluginLogic>(
     stream: *const clap_istream,
 ) -> bool {
     host_callback_with("CLAP", "state_load", false, || {
-        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        let Some(inst) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
             return false;
         };
         if stream.is_null() {
@@ -3065,9 +3153,7 @@ unsafe extern "C" fn state_load<L: PluginLogic>(
 
         let ok = L::load_state_with_context(&inst.params, aura_core::StateContext::Project, &blob);
         if ok {
-            if let Some(state) = inst.state.as_mut() {
-                L::apply_loaded_state(state, &inst.params);
-            }
+            inst.loaded();
             // Values changed behind the host's back: per CLAP spec the plugin
             // must ask for a value rescan after a state load, or the host (and
             // clap-validator's state-reproducibility tests) sees stale values.
@@ -3100,7 +3186,7 @@ unsafe extern "C" fn state_context_save<L: PluginLogic>(
     context: u32,
 ) -> bool {
     host_callback_with("CLAP", "state_context_save", false, || {
-        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        let Some(inst) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
             return false;
         };
         let Some(context) = state_context_from_clap(context) else {
@@ -3137,7 +3223,7 @@ unsafe extern "C" fn state_context_load<L: PluginLogic>(
     context: u32,
 ) -> bool {
     host_callback_with("CLAP", "state_context_load", false, || {
-        let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        let Some(inst) = (unsafe { InstanceHandle::<L>::from_plugin(plugin) }) else {
             return false;
         };
         let Some(context) = state_context_from_clap(context) else {
@@ -3163,9 +3249,7 @@ unsafe extern "C" fn state_context_load<L: PluginLogic>(
         }
         let ok = L::load_state_with_context(&inst.params, context, &blob);
         if ok {
-            if let Some(state) = inst.state.as_mut() {
-                L::apply_loaded_state(state, &inst.params);
-            }
+            inst.loaded();
             unsafe { request_param_rescan(inst.host) };
         }
         ok

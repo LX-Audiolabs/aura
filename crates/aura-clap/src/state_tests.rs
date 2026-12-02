@@ -335,6 +335,43 @@ fn life_load(plugin: *const clap_plugin, blob: Vec<u8>) -> bool {
 }
 
 #[test]
+fn active_load_defers_dsp_hook_until_audio_boundary() {
+    for context in [None, Some(CLAP_STATE_CONTEXT_FOR_PROJECT)] {
+        with_life(|plugin, _| unsafe {
+            assert!(plugin_activate::<LifePlugin>(plugin, 48_000.0, 1, 8));
+            assert!(plugin_start_processing::<LifePlugin>(plugin));
+            if let Some(context) = context {
+                let mut input = Cursor::new(b"C\x09".to_vec());
+                let stream = clap_istream {
+                    ctx: (&raw mut input).cast(),
+                    read: Some(read),
+                };
+                assert!(state_context_load::<LifePlugin>(plugin, &stream, context));
+            } else {
+                assert!(life_load(plugin, b"C\x09".to_vec()));
+            }
+            assert!(
+                !Instance::<LifePlugin>::from_plugin(plugin)
+                    .unwrap()
+                    .state
+                    .as_ref()
+                    .unwrap()
+                    .loaded
+            );
+            life_process(plugin);
+            let state = Instance::<LifePlugin>::from_plugin(plugin)
+                .unwrap()
+                .state
+                .as_ref()
+                .unwrap();
+            assert!(state.loaded);
+            assert_eq!(state.count, 10);
+            plugin_stop_processing::<LifePlugin>(plugin);
+        });
+    }
+}
+
+#[test]
 fn stop_processing_copies_live_count_into_persist_before_save() {
     with_life(|plugin, params| unsafe {
         assert!(plugin_activate::<LifePlugin>(plugin, 48_000.0, 1, 8));

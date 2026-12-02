@@ -7,6 +7,17 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- CLAP active state loads defer the mutable DSP hook to the next audio
+  boundary. State save/load accesses a separate shared handle instead of
+  borrowing the processing instance; suspended loads remain synchronous.
+
+### Added
+
+- `EditorBridge::notify_param_edit(id, plain)` lets products with an ordered
+  command transport notify CLAP automation without writing parameter mirrors.
+
 ## [0.16.0] - 2026-12-01
 
 ### Migration from 0.15.x

@@ -1102,3 +1102,25 @@ fn editor_param_rescan_invalidates_host_without_automation() {
         assert!(!inst.param_events.has_pending());
     });
 }
+
+#[test]
+fn ordered_editor_edit_notifies_payload_without_reading_or_writing_mirror() {
+    with_rescan_plugin(|plugin, _| {
+        let inst = unsafe { Instance::<RescanPlugin>::from_plugin(plugin) }.unwrap();
+        let bridge = ClapBridge {
+            params: inst.params.clone(),
+            events: Arc::clone(&inst.param_events),
+            host: inst.host,
+            host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
+        };
+        bridge.notify_param_edit(1, 0.75);
+        let mut events = Vec::new();
+        inst.param_events.drain_with(|event| {
+            events.push(event);
+            true
+        });
+        assert_eq!(events, [ParamEvent::Value { id: 1, plain: 0.75 }]);
+        assert_eq!(bridge.params.get_plain(1), Some(0.0));
+    });
+}
