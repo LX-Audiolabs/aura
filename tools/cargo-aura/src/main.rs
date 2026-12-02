@@ -2616,7 +2616,7 @@ mod tests {
             args.iter()
                 .any(|a| a.contains("profile.release-plugin.lto"))
         );
-        assert!(cargo_profile_args(false).is_empty());
+        assert_eq!(cargo_profile_args(false), [] as [String; 0]);
     }
 
     #[test]
