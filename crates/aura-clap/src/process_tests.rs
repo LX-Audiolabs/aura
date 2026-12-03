@@ -970,6 +970,7 @@ fn timed_transport_event_resets_segment_origin() {
 }
 
 struct RescanHost {
+    process_requests: AtomicU32,
     callbacks: AtomicU32,
     rescans: AtomicU32,
     output: Vec<u16>,
@@ -1036,6 +1037,7 @@ impl PluginLogic for RescanPlugin {
 
 fn with_rescan_plugin(test: impl FnOnce(*const clap_plugin, &mut RescanHost)) {
     let mut host_state = RescanHost {
+        process_requests: AtomicU32::new(0),
         callbacks: AtomicU32::new(0),
         rescans: AtomicU32::new(0),
         output: Vec::new(),
@@ -1049,7 +1051,7 @@ fn with_rescan_plugin(test: impl FnOnce(*const clap_plugin, &mut RescanHost)) {
         version: c"1".as_ptr(),
         get_extension: Some(rescan_host_extension),
         request_restart: None,
-        request_process: None,
+        request_process: Some(rescan_host_process),
         request_callback: Some(rescan_host_callback),
     };
     unsafe {
@@ -1122,5 +1124,39 @@ fn ordered_editor_edit_notifies_payload_without_reading_or_writing_mirror() {
         });
         assert_eq!(events, [ParamEvent::Value { id: 1, plain: 0.75 }]);
         assert_eq!(bridge.params.get_plain(1), Some(0.0));
+    });
+}
+
+unsafe extern "C" fn rescan_host_process(host: *const clap_host) {
+    unsafe { &*(*host).host_data.cast::<RescanHost>() }
+        .process_requests
+        .fetch_add(1, Ordering::Relaxed);
+}
+
+#[test]
+fn editor_events_and_ordered_commands_request_processing() {
+    with_rescan_plugin(|plugin, host| {
+        let inst = unsafe { Instance::<RescanPlugin>::from_plugin(plugin) }.unwrap();
+        let bridge = ClapBridge {
+            params: inst.params.clone(),
+            events: Arc::clone(&inst.param_events),
+            host: inst.host,
+            host_scale: Arc::clone(&inst.host_scale),
+            param_rescan_dirty: Arc::clone(&inst.param_rescan_dirty),
+        };
+        for action in 0..5 {
+            let before = host.process_requests.load(Ordering::Relaxed);
+            match action {
+                0 => bridge.begin_edit(1),
+                1 => bridge.set_param(1, 0.25),
+                2 => bridge.notify_param_edit(1, 0.75),
+                3 => bridge.end_edit(1),
+                _ => bridge.request_param_rescan(),
+            }
+            assert!(
+                host.process_requests.load(Ordering::Relaxed) > before,
+                "editor action {action} did not request processing"
+            );
+        }
     });
 }

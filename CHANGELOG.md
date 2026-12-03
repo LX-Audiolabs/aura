@@ -9,6 +9,10 @@ Versioning: [SemVer](https://semver.org/).
 
 ### Fixed
 
+- CLAP editor parameter events and command readback requests explicitly wake
+  processing. Active state loads also request processing so sleeping plugins
+  consume their deferred state handoff.
+
 - CLAP active state loads defer the mutable DSP hook to the next audio
   boundary. State save/load accesses a separate shared handle instead of
   borrowing the processing instance; suspended loads remain synchronous.

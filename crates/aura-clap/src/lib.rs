@@ -411,6 +411,9 @@ impl<L: PluginLogic> InstanceHandle<L> {
             // SAFETY: DSP access guard excludes start/process/stop/reset.
             self.apply_pending(unsafe { &mut *self.instance.get() });
         }
+        if self.processing.load(Ordering::Acquire) {
+            host_request_process(self.host);
+        }
     }
 }
 
@@ -637,6 +640,16 @@ fn host_request_callback(host: *const clap_host) {
     }
     if let Some(req) = unsafe { (*host).request_callback } {
         unsafe { req(host) };
+    }
+}
+
+/// Wake processing after non-audio-thread editor commands or active state loads.
+fn host_request_process(host: *const clap_host) {
+    if host.is_null() {
+        return;
+    }
+    if let Some(request) = unsafe { (*host).request_process } {
+        unsafe { request(host) };
     }
 }
 
@@ -2576,21 +2589,25 @@ impl EditorBridge for ClapBridge {
     fn notify_param_edit(&self, id: u32, plain: f64) {
         if plain.is_finite() {
             self.events.push(ParamEvent::Value { id, plain });
+            host_request_process(self.host);
         }
     }
     fn begin_edit(&self, id: u32) {
         self.events.push(ParamEvent::GestureBegin(id));
+        host_request_process(self.host);
     }
 
     fn set_param(&self, id: u32, normalized: f64) {
         self.params.set_normalized(id, normalized);
         if let Some(plain) = self.params.get_plain(id) {
             self.events.push(ParamEvent::Value { id, plain });
+            host_request_process(self.host);
         }
     }
 
     fn end_edit(&self, id: u32) {
         self.events.push(ParamEvent::GestureEnd(id));
+        host_request_process(self.host);
     }
 
     fn get_param(&self, id: u32) -> f64 {
@@ -2627,6 +2644,7 @@ impl EditorBridge for ClapBridge {
     fn request_param_rescan(&self) {
         self.param_rescan_dirty.store(true, Ordering::Relaxed);
         host_request_callback(self.host);
+        host_request_process(self.host);
     }
 }
 
