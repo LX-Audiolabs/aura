@@ -126,6 +126,52 @@ at the initial post-publication check; hosted API-doc verification remains open.
 No lints are suppressed. The Forgejo semver workflow has not yet run; its runner
 installs the pinned tool if absent or at a different version.
 
+## 0.16.0 candidate verification (2026-12-04)
+
+Source commit: `adb14f1612bcf305ae71950298ea8c5e5b5429a2`.
+The release documentation update follows that commit; source and manifests
+are unchanged. After the documentation update, `git diff --check` and
+`cargo test --locked -p aura-docs` passed again, including README/guide doc-tests.
+Workspace and all 13 publishable crates use `0.16.0`.
+The crates.io API check on this date returned `0.15.0` for all 13 crates.
+Publication, release tag, hosted docs and registry consumer verification remain
+pending. The tag must identify the final commit containing these release notes.
+
+Environment: Windows x86_64 MSVC, Rust/Cargo 1.99.1, default renderer features,
+local `rust-lld` linker override. Checks below ran on the source commit above:
+
+| Check | Result |
+|-------|--------|
+| `cargo fmt --all -- --check`; `git diff --check` | Passed |
+| `cargo build --workspace --locked` | Passed |
+| `cargo test --workspace --locked` | 783 tests passed across unit, integration and doc-tests, including `aura-docs`; zero failures |
+| `cargo clippy --workspace --all-targets --locked -- -D warnings` | Passed |
+| `cargo semver-checks --workspace --default-features` (0.51.0) | Exit 0 against 0.15.0; 12 libraries checked; breaking-change lints skipped for the pre-1.0 minor bump; derive expansion covered separately by workspace tests |
+| `cargo publish --workspace --dry-run --locked` | All 13 publishable crates packaged and built from their archives; uploads aborted by dry-run |
+| `clap-validator validate` on five freshly built debug smoke libraries | Exit 0; 167 passed, 51 skipped, 2 warnings, zero failures; details in [CLAP-SUPPORT.md](CLAP-SUPPORT.md#verification-and-host-evidence) |
+
+Warnings and coverage limits:
+
+- Packaging reports yanked `pin-project-lite 0.2.17` in `Cargo.lock`.
+  The locked dry-run succeeds; the lockfile was retained for this verification.
+- Validator warnings: scan time 481 ms and smoke-gain denormal processing
+  2.02 times slower. Builds ran concurrently, so timing needs an idle-machine
+  recheck before drawing performance conclusions.
+- `aura-build` excludes `tests/preview_assets.rs` from its published archive;
+  Cargo reports that test as ignored during packaging. The workspace test run
+  covers it.
+- Rust 1.95/MSRV, Linux/macOS, alternate renderers and fresh DAW sessions
+  were not verified in this run. GUI lifecycle and product-specific state
+  migration remain outside the validator evidence. See the host matrix.
+- Published-version examples remain on 0.15.0 until publication is confirmed.
+  README/guide checkout samples are covered by `aura-docs`. Registry consumer
+  and docs.rs checks for 0.16.0 require the actual upload.
+
+Release migration and state-load timing are documented in
+[CHANGELOG.md](CHANGELOG.md#0160---2026-12-04). No parameter IDs or state-envelope
+version are changed by the final CLAP fixes. Semver acceptance alone does not
+prove source, host or saved-session compatibility.
+
 ## Publish and verify
 
 - [ ] Confirm the release commit contains the intended code, docs, migration

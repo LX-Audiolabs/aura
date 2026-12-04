@@ -1,8 +1,8 @@
 # CLAP support matrix
 
-Implementation snapshot: published **AURA 0.15.0** (checked **2026-11-28**);
-repository workspace **0.16.0** (renderer default flip + dual ship path).
-This page describes CLAP coverage against the published baseline unless noted;
+Implementation snapshot: **AURA 0.16.0 candidate**, source `adb14f1`, checked
+**2026-12-04**; published baseline remains **0.15.0**.
+This page describes checkout CLAP coverage and records candidate verification;
 it is not a certification of every extension or host.
 
 Scope: the stable and draft extension modules shipped by the locked
@@ -85,26 +85,33 @@ interfaces, so their absence from plugin_get_extension is not evidence of absenc
 ## Verification and host evidence
 
 Local checks use Windows x86_64, Rust 1.99.1, debug smoke builds and
-`clap-validator 0.4.2` through `cargo aura validate`. Installation source baseline:
+`clap-validator 0.4.2`. The 0.16.0 run invoked the validator directly on fresh
+`target/debug/deps/smoke_*.dll` copies with `.clap` extensions. Installation source baseline:
 maintainer fork revision `f806ebaa06c7179889778bfbd1ee98b92639715c`; the installed
 binary's version does not independently attest to that commit.
 
-The CLAP wrapper suite passes **32 unit tests** (one Rustdoc example remains
+The CLAP wrapper suite passes **54 unit tests** (one Rustdoc example remains
 ignored). State tests are in [state_tests.rs](crates/aura-clap/src/state_tests.rs);
 process status/denormal tests in [process_tests.rs](crates/aura-clap/src/process_tests.rs);
 extension/helper tests in [lib.rs](crates/aura-clap/src/lib.rs).
 
-Fresh full validator runs (2026-11-28), all with exit code 0:
+Full candidate validator run (2026-12-04), exit code 0:
 
-| Plugin | Passed | Skipped | Failed |
-|--------|-------:|--------:|-------:|
-| smoke-gain | 35 | 9 | 0 |
-| smoke-midi-fx | 35 | 9 | 0 |
-| smoke-synth | 35 | 9 | 0 |
-| smoke-sidechain | 32 | 12 | 0 |
-| smoke-aux | 32 | 12 | 0 |
+| Scope | Passed | Skipped | Warnings | Failed |
+|-------|-------:|--------:|---------:|-------:|
+| Library checks across five binaries | 17 | 17 | 1 | 0 |
+| smoke-gain instance | 28 | 8 | 1 | 0 |
+| smoke-midi-fx instance | 32 | 5 | 0 | 0 |
+| smoke-synth instance | 32 | 5 | 0 | 0 |
+| smoke-sidechain instance | 29 | 8 | 0 | 0 |
+| smoke-aux instance | 29 | 8 | 0 | 0 |
+| Total | 167 | 51 | 2 | 0 |
 
-Each run reports 44 results across library and instance tests. Skips include
+The 220 results include two timing warnings: a 481 ms library scan and
+smoke-gain denormal processing 2.02 times slower. Builds ran concurrently;
+repeat timing checks on an idle machine before treating these as regressions.
+The prior 0.15.0 run (2026-11-28) recorded 169 passes, 51 skips and zero failures.
+Skips include
 Unix-only loading on Windows, f64 processing, and absent extensions/dialects for
 that plugin. A skipped test is not a pass; no test proves all combinations.
 GUI lifecycle, every opt-in extension, realtime allocations, and real DAW

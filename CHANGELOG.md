@@ -7,22 +7,7 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-### Fixed
-
-- CLAP editor parameter events and command readback requests explicitly wake
-  processing. Active state loads also request processing so sleeping plugins
-  consume their deferred state handoff.
-
-- CLAP active state loads defer the mutable DSP hook to the next audio
-  boundary. State save/load accesses a separate shared handle instead of
-  borrowing the processing instance; suspended loads remain synchronous.
-
-### Added
-
-- `EditorBridge::notify_param_edit(id, plain)` lets products with an ordered
-  command transport notify CLAP automation without writing parameter mirrors.
-
-## [0.16.0] - 2026-12-01
+## [0.16.0] - 2026-12-04
 
 ### Migration from 0.15.x
 
@@ -56,9 +41,14 @@ Versioning: [SemVer](https://semver.org/).
 - Semver-checks with default features no longer see the GL-only modules
   (`open_gl_interface`, `GlInitError`, …). Those stay behind
   `backend-femtovg-gl`.
+- CLAP active state loads call `apply_loaded_state` at the next audio boundary;
+  suspended loads apply it synchronously. Custom hooks must tolerate this
+  timing. These fixes introduce no state-envelope or parameter-ID migration.
 
 ### Added
 
+- `EditorBridge::notify_param_edit(id, plain)` lets products with an ordered
+  command transport notify CLAP automation without writing parameter mirrors.
 - Compile-time renderer switch: `cargo aura build --backend wgpu|gl`.
   wgpu is the plugin default; `--backend gl` ships a second binary
   (`Name-gl.clap` / `Name-gl.vst3` / `{name}-gl.lv2`) with distinct host IDs
@@ -69,11 +59,19 @@ Versioning: [SemVer](https://semver.org/).
 
 ### Changed
 
+- Release plugin builds use the `release-plugin` profile with thin LTO,
+  one codegen unit, stripped symbols and host-safe panic unwinding.
 - Vendor / LV2 base URL is now `https://lx-audiolabs.dev` (was `.com`). Workspace
   `homepage` points there; GitHub remains the `repository` URL.
 
 ### Fixed
 
+- CLAP editor parameter events and command readback requests explicitly wake
+  processing. Active state loads also request processing so sleeping plugins
+  consume their deferred state handoff.
+- CLAP active state loads defer the mutable DSP hook to the next audio
+  boundary. State save/load accesses a separate shared handle instead of
+  borrowing the processing instance; suspended loads remain synchronous.
 - Removed callback allocations for disabled tuning and cached CLAP/VST3 bus
   layouts and CLAP/LV2 parameter metadata outside audio processing.
 - Replaced the VST3 runtime mutex with nonblocking exclusive ownership. Concurrent
@@ -102,8 +100,7 @@ Versioning: [SemVer](https://semver.org/).
   automation or gesture echo.
 - `PluginLogic` now has default `start_processing`, `stop_processing`,
   `deactivate`, and `apply_loaded_state` hooks. CLAP calls them on the matching
-  lifecycle edges; load while DSP exists applies restored params without waiting
-  for the next audio callback. Start/stop hooks run under the realtime panic fence.
+  lifecycle edges. Start/stop hooks run under the realtime panic fence.
 
 ### Tests
 

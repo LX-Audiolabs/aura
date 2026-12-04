@@ -3,7 +3,8 @@
 Published API baseline: **AURA 0.15.0** (crates.io).
 Repository workspace: **0.16.0** (local); migration notes under `[0.16.0]` in
 [CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-11-28**; workspace
-bump **2026-12-01**.
+bump **2026-12-01**; candidate verification **2026-12-04** is recorded in
+[RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.15.0/aura/)
 is canonical for the published API. This guide uses the same parameter macro and

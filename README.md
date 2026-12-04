@@ -15,6 +15,8 @@ The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.15.0/aura/) i
 canonical for that release. Repository workspace is **0.16.0** (local; not yet on
 crates.io) — see migration notes under `[0.16.0]` in [CHANGELOG.md](CHANGELOG.md).
 Quickstart and smoke examples follow the checkout.
+Candidate verification (2026-12-04), warnings and remaining platform checks are
+recorded in [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 | | |
 |--|--|
