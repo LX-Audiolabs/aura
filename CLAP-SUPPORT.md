@@ -1,7 +1,7 @@
 # CLAP support matrix
 
-Implementation snapshot: **AURA 0.16.0 candidate**, source `adb14f1`, checked
-**2026-12-04**; published baseline remains **0.15.0**.
+Implementation snapshot: **AURA 0.16.0**, source `adb14f1`, checked
+**2026-12-04**; published from release commit `5ad2f2b`.
 This page describes checkout CLAP coverage and records candidate verification;
 it is not a certification of every extension or host.
 

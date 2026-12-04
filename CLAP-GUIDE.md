@@ -1,13 +1,14 @@
 # CLAP Guide for AURA
 
-Published API baseline: **AURA 0.15.0** (crates.io).
-Repository workspace: **0.16.0** (local); migration notes under `[0.16.0]` in
-[CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-11-28**; workspace
+Published API baseline: **AURA 0.16.0** (crates.io).
+Repository workspace: **0.16.0**; migration notes under `[0.16.0]` in
+[CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-12-04**; workspace
 bump **2026-12-01**; candidate verification **2026-12-04** is recorded in
 [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
-The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.15.0/aura/)
-is canonical for the published API. This guide uses the same parameter macro and
+The versioned [API reference on docs.rs](https://docs.rs/lx-aura/0.16.0/aura/)
+is pending its post-publication build (initial check returned 404).
+This guide uses the same parameter macro and
 `PluginLogic` surface as the [README](README.md). Repository examples follow the
 checkout; they may include changes newer than the published release.
 
@@ -25,7 +26,7 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-lx-aura = { version = "=0.15.0", default-features = false, features = ["clap"] }
+lx-aura = { version = "=0.16.0", default-features = false, features = ["clap"] }
 ```
 
 Put this complete, headless gain plugin in `src/lib.rs`:
@@ -111,7 +112,7 @@ Declare mono modulation with `flags = "modulatable"`; add
 UI edits and host gestures go through the editor's `PluginContext` bridge.
 Direct parameter writes alone do not describe a complete host automation gesture.
 See [smoke-gain](examples/smoke-gain/src/lib.rs) for Slint integration and
-the [editor bridge API](https://docs.rs/lx-aura-core/0.15.0/aura_core/editor/index.html)
+the [editor bridge API](https://docs.rs/lx-aura-core/0.16.0/aura_core/editor/index.html)
 for the host-facing contract.
 
 ## Slint GUI
@@ -172,7 +173,7 @@ testing; implemented callbacks do not establish compatibility across all hosts.
 AURA implements a selected CLAP surface, not every CLAP extension.
 The [support matrix](CLAP-SUPPORT.md) covers the locked bindings' extension set,
 exposure conditions, implementation limits, local tests, and host evidence for
-the published 0.15.0 release (workspace is 0.16.0). Unsupported does not automatically mean planned.
+the published 0.16.0 release. Unsupported does not automatically mean planned.
 These author hooks describe implementation entry points, not a host certification matrix:
 
 | Capability | Author API / condition |
@@ -217,13 +218,13 @@ a source commit. Validator execution is not required on every Forgejo push.
 Run `cargo test --locked -p aura-docs` to compile the Rust fences directly from
 README and this guide against the checkout, and check that their examples match.
 Forgejo PR CI runs this check and runs workspace doc-tests on code changes.
-The published dependency baseline still needs the release checklist's consumer
-check. Shell/TOML snippets and other Markdown files are not compiled by this
+The published dependency consumer check is recorded in [RELEASE.md](RELEASE.md).
+Shell/TOML snippets and other Markdown files are not compiled by this
 test. A validator run also does not replace state round-trip or real-host tests.
 
 ## Further reading
 
-- [Published API reference (0.15.0)](https://docs.rs/lx-aura/0.15.0/aura/)
+- [Versioned API reference (0.16.0, build pending)](https://docs.rs/lx-aura/0.16.0/aura/)
 - [README and CLI quickstart](README.md)
 - [CLAP specification](https://github.com/free-audio/clap)
 - [Slint](https://slint.dev/)

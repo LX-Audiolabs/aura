@@ -133,9 +133,8 @@ The release documentation update follows that commit; source and manifests
 are unchanged. After the documentation update, `git diff --check` and
 `cargo test --locked -p aura-docs` passed again, including README/guide doc-tests.
 Workspace and all 13 publishable crates use `0.16.0`.
-The crates.io API check on this date returned `0.15.0` for all 13 crates.
-Publication, release tag, hosted docs and registry consumer verification remain
-pending. The tag must identify the final commit containing these release notes.
+The pre-publication crates.io API check on this date returned `0.15.0` for all
+13 crates. Publication results are recorded below.
 
 Environment: Windows x86_64 MSVC, Rust/Cargo 1.99.1, default renderer features,
 local `rust-lld` linker override. Checks below ran on the source commit above:
@@ -163,14 +162,32 @@ Warnings and coverage limits:
 - Rust 1.95/MSRV, Linux/macOS, alternate renderers and fresh DAW sessions
   were not verified in this run. GUI lifecycle and product-specific state
   migration remain outside the validator evidence. See the host matrix.
-- Published-version examples remain on 0.15.0 until publication is confirmed.
-  README/guide checkout samples are covered by `aura-docs`. Registry consumer
-  and docs.rs checks for 0.16.0 require the actual upload.
+- README/guide checkout samples are covered by `aura-docs`. Registry consumer
+  verification follows the upload; see publication results below.
 
 Release migration and state-load timing are documented in
 [CHANGELOG.md](CHANGELOG.md#0160---2026-12-04). No parameter IDs or state-envelope
 version are changed by the final CLAP fixes. Semver acceptance alone does not
 prove source, host or saved-session compatibility.
+
+### 0.16.0 publication (2026-12-04)
+
+`cargo publish --workspace --locked` completed with exit code 0 from release
+commit `5ad2f2b037c0d723e1f6aa68f5711d6242201910`. All 13 publishable crates
+are available as 0.16.0 and not yanked, verified through the crates.io version
+API. The annotated `v0.16.0` tag identifies that packaged commit; subsequent
+published-version documentation belongs in a separate commit.
+
+An independent temporary consumer using `lx-aura = "=0.16.0"` with the CLAP
+feature built and ran against registry dependencies. Params derive and a
+parameter state round-trip passed. README and CLAP-GUIDE now use the published
+0.16.0 baseline.
+
+The initial versioned docs.rs check returned HTTP 404; hosted documentation
+verification remains open. Forgejo is unreachable outside the homelab, so its
+tag workflow and CLI asset remain pending. Direct GitHub synchronization was
+explicitly authorized for this release. The platform and timing limitations
+above still apply.
 
 ## Publish and verify
 
