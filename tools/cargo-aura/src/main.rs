@@ -128,8 +128,8 @@ Environment:
 
 Ship matrix:
   CLAP  — Linux, Windows, macOS
-  VST3  — Windows, macOS
-  LV2   — Linux (process/params/state + TTL + UI ext; rust-lv2 has no macOS)
+  VST3  — Linux, Windows, macOS (native; not Wine)
+  LV2   — Linux WIP (reduced subset; rust-lv2 has no macOS)
 "
     );
 }
@@ -179,8 +179,8 @@ fn cmd_doctor() -> ExitCode {
 
     println!("\nShip matrix (host install targets):");
     println!("  CLAP  Linux · Windows · macOS");
-    println!("  VST3  Windows · macOS");
-    println!("  LV2   Linux");
+    println!("  VST3  Linux · Windows · macOS (native)");
+    println!("  LV2   Linux (WIP)");
 
     if ok {
         println!("\ndoctor: lookin' good.");

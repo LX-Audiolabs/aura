@@ -58,16 +58,16 @@ Required UI path: **`aura-baseview`** (window/renderer) + **`aura-editor`** (hos
 Same rule as Slint: one primary format, no kitchen-sink matrix.
 
 - **CLAP** primary — one native path on Linux, Windows, macOS (`cargo aura new`, local validator, Bitwig-first).
-- **VST3** second path: **Windows and macOS only**. Linux VST3 (Wine etc.) unsupported.
-- **LV2** = Linux only (process/params/state/UI). No Win/mac ship path.
+- **VST3** second path on **Windows, macOS, and Linux** (native ELF `.so` in the bundle; not Wine).
+- **LV2** = Linux only, **WIP** (reduced `PluginLogic` subset). No Win/mac ship path.
 
 **Ship matrix** (what CI installs / what we call a supported host path):
 
 | Format | Linux | Windows | macOS | Role |
 |--------|:-----:|:-------:|:-----:|------|
 | **CLAP** | yes | yes | yes | Primary — always |
-| **VST3** | — | yes | yes | Secondary — Win/mac hosts |
-| **LV2** | yes | — | — | Secondary — Linux |
+| **VST3** | yes | yes | yes | Secondary |
+| **LV2** | WIP | — | — | Linux only, not product-ready |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 
@@ -317,8 +317,8 @@ local crate docs (`cargo doc -p lx-aura --features clap --open`), and
 | Sidechain (one optional bus) + MIDI I/O | done |
 | Aux out (one optional bus) | done (`BusLayout::with_aux`, `smoke-aux`) |
 | Latency / remote-controls / tail / render | done |
-| VST3 (Win/mac) | done (host smoke) |
-| LV2 (Linux) process + UI extension | done (UI host smoke depends on host) |
+| VST3 (Win/mac/Linux) | done (Win/mac host smoke; Linux GUI smoke open) |
+| LV2 (Linux) | WIP (process/params/state + TTL + UI ext) |
 | crates.io publish | **0.16.0** published (`lx-aura` and 12 supporting crates) |
 | `clap.preset-load` + factory discovery | done (`factory_presets`) |
 | Poly mod / note expression | done (CLAP → `ProcessContext.notes`; `NoteVoiceTable` + `NOTE_END`) |

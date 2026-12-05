@@ -9,6 +9,15 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [0.16.1] - 2026-12-05
 
+### Changed
+
+- Native Linux VST3 is a ship path (`ModuleEntry` / X11 embed,
+  `Contents/x86_64-linux/`, install to `~/.vst3`). Same plugin source as
+  Win/mac; Linux needs a Linux (or Zig-cross) link, not a Windows `.vst3`.
+  Linux host GUI smoke is still open.
+- LV2 remains a reduced Linux wrapper (first bus layout, no CHUNKED,
+  TTL/URI). Treat it as **WIP**, not a product ship path.
+
 ### Fixed
 
 - VST3 `setProcessing` now calls `PluginLogic::start_processing` /
