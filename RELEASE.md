@@ -189,6 +189,20 @@ tag workflow and CLI asset remain pending. Direct GitHub synchronization was
 explicitly authorized for this release. The platform and timing limitations
 above still apply.
 
+## 0.16.1 publication (2026-12-05)
+
+`cargo publish --workspace --locked` completed from release commit
+`6a30e288c273e3be1bba07487537f471c85e82d8`. All 13 publishable crates are
+available as 0.16.1 and not yanked (`lx-aura` crates.io API). The annotated
+`v0.16.1` tag identifies that packaged commit. Follow-up documentation
+(Linux VST3 ship path, LV2 WIP, published baseline) lives on later `main`
+commits and must not move the tag.
+
+Workspace checks for 0.16.1: `cargo fmt --all -- --check`, Clippy
+`--workspace --all-targets -- -D warnings`, and
+`cargo test --workspace --exclude lx-aura-lv2` passed on Windows. CLAP
+validator and DAW host matrices were not rerun for this patch.
+
 ## Publish and verify
 
 - [ ] Confirm the release commit contains the intended code, docs, migration

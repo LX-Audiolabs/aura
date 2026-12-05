@@ -1,9 +1,9 @@
 # CLAP support matrix
 
-Implementation snapshot: **AURA 0.16.0**, source `adb14f1`, checked
-**2026-12-04**; published from release commit `5ad2f2b`.
-This page describes checkout CLAP coverage and records candidate verification;
-it is not a certification of every extension or host.
+Implementation snapshot: **AURA 0.16.1** checkout. CLAP validator/host evidence
+below is the **0.16.0** run (source `adb14f1`, checked **2026-12-04**, published
+`5ad2f2b`). 0.16.1 did not rerun those hosts. This page is coverage, not a
+certification of every extension or host.
 
 Scope: the stable and draft extension modules shipped by the locked
 `clap-sys 0.6.0` bindings (CLAP 1.2.10), plus factories and core events.

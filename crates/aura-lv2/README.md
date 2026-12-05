@@ -1,6 +1,7 @@
 # aura-lv2
 
-LV2 wrapper for [AURA](https://github.com/LX-Audiolabs/aura) (Linux ship path).
+LV2 wrapper for [AURA](https://github.com/LX-Audiolabs/aura). **WIP** — Linux
+only, not a product ship path.
 
 **Reduced subset:** first `bus_layouts()` entry only; no full latency/tail/
 presets/transport parity with CLAP. See crate docs.

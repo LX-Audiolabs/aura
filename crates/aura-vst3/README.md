@@ -1,7 +1,8 @@
 # aura-vst3
 
 Thin VST3 wrapper around AURA [`PluginLogic`](https://docs.rs/aura-core)
-(Win/mac ship path). Enable via `aura = { features = ["vst3"] }`.
+(Win/mac/Linux native ship path; not Wine). Enable via
+`aura = { features = ["vst3"] }`.
 
 Runtime ownership is nonblocking: overlapping processing or lifecycle calls
 return failure immediately. Audio output is silenced on processing contention.
