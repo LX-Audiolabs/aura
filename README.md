@@ -11,7 +11,7 @@ CLAP-first plugin framework for **LX Audiolabs**.\
 Runtime + formats + build + CLI live here.
 
 Published API baseline: **0.16.0** ([crates.io](https://crates.io/crates/lx-aura/0.16.0)).
-Repository workspace is **0.16.0** — see migration notes under `[0.16.0]` in
+Repository workspace is **0.16.1** — see `[0.16.1]` in
 [CHANGELOG.md](CHANGELOG.md). The versioned
 [API reference on docs.rs](https://docs.rs/lx-aura/0.16.0/aura/) is pending its
 post-publication build (initial check returned 404).

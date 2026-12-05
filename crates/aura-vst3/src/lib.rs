@@ -16,7 +16,10 @@
 //! [`PluginLogic::load_state_with_context`] (`StateContext::Project`; default
 //! AURA blob), parented GUI via `IPlugView` + the same [`Editor`] trait as
 //! CLAP. MIDI note input (`PluginInfo::accepts_midi_in` declares the event
-//! input bus).
+//! input bus). `setProcessing` maps to [`PluginLogic::start_processing`] /
+//! [`stop_processing`](PluginLogic::stop_processing); `setActive(false)`
+//! calls [`deactivate`](PluginLogic::deactivate) before dropping DSP.
+//! `apply_loaded_state` is not invoked from `setState` (audio-thread race).
 
 #![allow(clippy::missing_safety_doc)]
 // ponytail: VST3 FFI glue — raw-pointer casts and C-int size conversions are
@@ -1002,6 +1005,9 @@ impl<L: PluginLogic> IComponentTrait for Component<L> {
             inner.state = Some(dsp);
             inner.active = true;
         } else {
+            if let Some(dsp) = inner.state.as_mut() {
+                L::deactivate(dsp, &self.params);
+            }
             inner.active = false;
             inner.processing = false;
             inner.state = None;
@@ -1141,11 +1147,24 @@ impl<L: PluginLogic> IAudioProcessorTrait for Component<L> {
     }
 
     unsafe fn setProcessing(&self, state: TBool) -> tresult {
-        let Some(mut inner) = self.inner.try_lock() else {
-            return kResultFalse;
-        };
-        inner.processing = state != 0;
-        kResultOk
+        aura_core::host_fence::realtime_callback_with(kInternalError, || {
+            let Some(mut inner) = self.inner.try_lock() else {
+                return kResultFalse;
+            };
+            let want = state != 0;
+            if want == inner.processing {
+                return kResultOk;
+            }
+            if let Some(dsp) = inner.state.as_mut() {
+                if want {
+                    L::start_processing(dsp, &self.params);
+                } else {
+                    L::stop_processing(dsp, &self.params);
+                }
+            }
+            inner.processing = want;
+            kResultOk
+        })
     }
 
     unsafe fn process(&self, data: *mut ProcessData) -> tresult {
@@ -1728,6 +1747,140 @@ mod tests {
             tuid_bytes("com.lx.gain-gl"),
             "OpenGL ship must get a distinct VST3 CID"
         );
+    }
+}
+
+#[cfg(test)]
+mod lifecycle_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    #[derive(Default)]
+    struct LifeParams {
+        deactivated: AtomicU8,
+    }
+    impl aura_params::__private::Sealed for LifeParams {}
+    impl Params for LifeParams {
+        fn param_infos(&self) -> Vec<ParamInfo> {
+            vec![]
+        }
+        fn count(&self) -> usize {
+            0
+        }
+        fn get_normalized(&self, _: u32) -> Option<f64> {
+            None
+        }
+        fn set_normalized(&self, _: u32, _: f64) {}
+        fn get_plain(&self, _: u32) -> Option<f64> {
+            None
+        }
+        fn set_plain(&self, _: u32, _: f64) {}
+        fn format_value(&self, _: u32, _: f64) -> Option<String> {
+            None
+        }
+        fn parse_value(&self, _: u32, _: &str) -> Option<f64> {
+            None
+        }
+        fn snap_smoothers(&self) {}
+        fn set_sample_rate(&self, _: f64) {}
+        fn collect_values(&self) -> (Vec<u32>, Vec<f64>) {
+            (vec![], vec![])
+        }
+        fn restore_values(&self, _: &[(u32, f64)]) {}
+    }
+
+    struct LifeState {
+        started: u8,
+        stopped: u8,
+    }
+
+    struct LifePlugin;
+    impl PluginLogic for LifePlugin {
+        type Params = LifeParams;
+        type DspState = LifeState;
+        fn info() -> aura_core::PluginInfo {
+            aura_core::PluginInfo::new("life", "test", "1", "life")
+        }
+        fn init(_: &LifeParams, _: f64) -> LifeState {
+            LifeState {
+                started: 0,
+                stopped: 0,
+            }
+        }
+        fn reset(_: &mut LifeState, _: &LifeParams, _: &AudioConfig) {}
+        fn process(
+            _: &mut LifeState,
+            _: &LifeParams,
+            _: &mut AudioBuffer<'_, f32>,
+            _: &mut ProcessContext,
+        ) -> aura_core::ProcessStatus {
+            aura_core::ProcessStatus::Continue
+        }
+        fn start_processing(state: &mut LifeState, _: &LifeParams) {
+            state.started = state.started.saturating_add(1);
+        }
+        fn stop_processing(state: &mut LifeState, _: &LifeParams) {
+            state.stopped = state.stopped.saturating_add(1);
+        }
+        fn deactivate(_: &mut LifeState, params: &LifeParams) {
+            params.deactivated.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    fn activate() -> Component<LifePlugin> {
+        let c = Component::new();
+        let mut setup: ProcessSetup = unsafe { std::mem::zeroed() };
+        setup.sampleRate = 48_000.0;
+        setup.maxSamplesPerBlock = 64;
+        setup.symbolicSampleSize = kSample32 as int32;
+        unsafe {
+            assert_eq!(c.setupProcessing(&mut setup), kResultOk);
+            assert_eq!(c.setActive(1), kResultOk);
+        }
+        c
+    }
+
+    #[test]
+    fn set_processing_calls_start_and_stop_once() {
+        let c = activate();
+        unsafe {
+            assert_eq!(c.setProcessing(1), kResultOk);
+            assert_eq!(c.setProcessing(1), kResultOk);
+        }
+        {
+            let inner = c.inner.try_lock().unwrap();
+            let state = inner.state.as_ref().unwrap();
+            assert_eq!(state.started, 1);
+            assert_eq!(state.stopped, 0);
+        }
+        unsafe {
+            assert_eq!(c.setProcessing(0), kResultOk);
+            assert_eq!(c.setProcessing(0), kResultOk);
+        }
+        let inner = c.inner.try_lock().unwrap();
+        let state = inner.state.as_ref().unwrap();
+        assert_eq!(state.started, 1);
+        assert_eq!(state.stopped, 1);
+    }
+
+    #[test]
+    fn set_active_off_calls_deactivate_then_drops_dsp() {
+        let c = activate();
+        unsafe {
+            assert_eq!(c.setProcessing(1), kResultOk);
+            assert_eq!(c.setActive(0), kResultOk);
+        }
+        assert_eq!(c.params.deactivated.load(Ordering::Relaxed), 1);
+        {
+            let inner = c.inner.try_lock().unwrap();
+            assert!(inner.state.is_none());
+            assert!(!inner.active);
+            assert!(!inner.processing);
+        }
+        unsafe {
+            assert_eq!(c.setActive(0), kResultOk);
+        }
+        assert_eq!(c.params.deactivated.load(Ordering::Relaxed), 1);
     }
 }
 

@@ -197,17 +197,21 @@ pub trait PluginLogic: 'static {
     }
 
     /// Host started the processing stream. DSP exists; audio may begin.
+    /// CLAP: `start_processing`. VST3: `IAudioProcessor::setProcessing(true)`.
     fn start_processing(_state: &mut Self::DspState, _params: &Self::Params) {}
 
     /// Host stopped the processing stream. Copy live registers into persist
     /// fields here. No further `process` until [`Self::start_processing`].
+    /// CLAP: `stop_processing`. VST3: `IAudioProcessor::setProcessing(false)`.
     fn stop_processing(_state: &mut Self::DspState, _params: &Self::Params) {}
 
     /// Host is about to drop DSP. Runs before the wrapper clears `DspState`.
+    /// CLAP: `deactivate`. VST3: `IComponent::setActive(false)`.
     fn deactivate(_state: &mut Self::DspState, _params: &Self::Params) {}
 
     /// Params were restored while DSP still exists (active or suspended).
     /// Inactive load has no DSP — this is not called.
+    /// CLAP-only today; VST3 `setState` does not call this (main-thread race).
     fn apply_loaded_state(_state: &mut Self::DspState, _params: &Self::Params) {}
 
     /// Opt into CLAP parameter context-menu entries.

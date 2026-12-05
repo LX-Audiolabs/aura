@@ -5,8 +5,6 @@
 //! Prefer these types for mastering / multi-band product paths that already
 //! used `lx_dsp::*`.
 
-pub mod state_migration;
-
 /// 2nd-order filter with f64 coefficient design and f32 delta-form audio/state.
 /// Block-first processing keeps validation and coefficient cache work outside
 /// the sample recurrence. This replaces the former f64 TDF-II tick; rounding
@@ -1218,10 +1216,5 @@ mod tests {
         let mut m = PeakMeter::new();
         m.feed(&[0.0, 0.5], &[0.25, -0.75]);
         assert!((m.peak_db() - 20.0 * 0.75f32.log10()).abs() < 1e-4);
-    }
-
-    #[test]
-    fn state_migration_rejects_empty() {
-        assert!(state_migration::try_parse_niceplug_state(&[]).is_none());
     }
 }

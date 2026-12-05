@@ -7,6 +7,20 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.16.1] - 2026-12-05
+
+### Fixed
+
+- VST3 `setProcessing` now calls `PluginLogic::start_processing` /
+  `stop_processing` on the edge. `setActive(false)` calls `deactivate`
+  before dropping DSP. `apply_loaded_state` stays CLAP-only (main-thread
+  race against `process`).
+
+### Removed
+
+- Unused `aura_dsp::fx::state_migration` nice-plug JSON parser. No LX
+  plugin still loads those sessions.
+
 ## [0.16.0] - 2026-12-04
 
 ### Migration from 0.15.x
@@ -764,7 +778,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...HEAD
+[0.16.1]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/LX-Audiolabs/aura/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/LX-Audiolabs/aura/compare/v0.14.7...v0.15.0
 [0.14.7]: https://github.com/LX-Audiolabs/aura/compare/v0.14.6...v0.14.7
