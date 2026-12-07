@@ -35,6 +35,9 @@ pub(crate) unsafe fn wasm_alloc(size: usize) -> *mut u8 {
 }
 
 /// Free a pointer from [`wasm_alloc`]. `null` is a no-op.
+///
+/// shortcut: no canary — host must pass malloc results only (WebCLAP contract).
+/// Upgrade if a host double-frees or passes interior pointers.
 pub(crate) unsafe fn wasm_dealloc(ptr: *mut u8) {
     if ptr.is_null() {
         return;
