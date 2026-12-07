@@ -132,6 +132,7 @@ use clap_sys::version::CLAP_VERSION;
 
 mod preset_load;
 mod tuning;
+mod wasm;
 
 #[cfg(test)]
 mod process_tests;
@@ -2922,7 +2923,8 @@ unsafe extern "C" fn gui_set_parent<L: PluginLogic>(
         // Widen losslessly to `u64`; skip the no-op conversion on Unix to avoid
         // clippy::useless_conversion.
         let xid = unsafe { window.specific.x11 };
-        #[cfg(target_os = "windows")]
+        // `clap_xwnd` is `c_ulong`: 32-bit on LLP64 (Windows) and wasm32.
+        #[cfg(any(target_os = "windows", target_pointer_width = "32"))]
         let xid = u64::from(xid);
         RawWindowHandle::X11(xid)
     } else {
