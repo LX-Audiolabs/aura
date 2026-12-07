@@ -3,6 +3,8 @@
 //! `malloc`/`free` are exported only on `wasm32`. The helpers are compiled
 //! everywhere so native tests can cover alignment and the size header.
 
+#![cfg_attr(not(any(test, target_arch = "wasm32")), allow(dead_code))]
+
 use std::alloc::{Layout, alloc, dealloc};
 use std::ptr;
 
