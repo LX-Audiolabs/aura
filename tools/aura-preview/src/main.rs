@@ -190,6 +190,21 @@ impl Preview {
         }
     }
 
+    /// One-shot capture to an explicit path (used by --screenshot).
+    fn capture(&self, path: &std::path::Path) {
+        let Some(instance) = &self.instance else {
+            self.set_status("no preview window to capture", false);
+            return;
+        };
+        match instance.window().take_snapshot() {
+            Ok(buffer) => match save_png(path, &buffer) {
+                Ok(()) => self.set_status(&format!("saved {}", path.display()), true),
+                Err(e) => self.set_status(&format!("save failed: {e}"), false),
+            },
+            Err(e) => self.set_status(&format!("snapshot failed: {e}"), false),
+        }
+    }
+
     fn set_status(&self, text: &str, ok: bool) {
         let _ = self
             .control
@@ -282,12 +297,14 @@ struct Args {
     entry: PathBuf,
     component: Option<String>,
     watch: bool,
+    screenshot: Option<PathBuf>,
 }
 
 fn parse_args() -> Result<Args, String> {
     let mut entry = None;
     let mut component = None;
     let mut watch = true;
+    let mut screenshot = None;
     let mut it = std::env::args().skip(1);
     while let Some(arg) = it.next() {
         match arg.as_str() {
@@ -305,6 +322,11 @@ fn parse_args() -> Result<Args, String> {
                 std::process::exit(0);
             }
             "--no-watch" => watch = false,
+            "--screenshot" => {
+                screenshot = Some(PathBuf::from(
+                    it.next().ok_or("--screenshot needs a path")?,
+                ));
+            }
             "--component" => {
                 component = Some(it.next().ok_or("--component needs a name")?);
             }
@@ -321,6 +343,7 @@ fn parse_args() -> Result<Args, String> {
         entry: entry.unwrap_or_else(|| PathBuf::from("ui/main.slint")),
         component,
         watch,
+        screenshot,
     })
 }
 
@@ -504,6 +527,17 @@ fn main() -> ExitCode {
             eprintln!("showing control window: {e}");
         }
     });
+
+    if let Some(out) = &args.screenshot {
+        let out = out.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(600));
+            let _ = slint_interpreter::invoke_from_event_loop(move || {
+                with_preview(|p| p.capture(&out));
+                let _ = slint_interpreter::quit_event_loop();
+            });
+        });
+    }
 
     match slint_interpreter::run_event_loop() {
         Ok(()) => ExitCode::SUCCESS,
