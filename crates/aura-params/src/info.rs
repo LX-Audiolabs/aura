@@ -116,11 +116,11 @@ bitflags::bitflags! {
         const HIDDEN      = 0b0_0010;
         const READONLY    = 0b0_0100;
         const IS_BYPASS   = 0b0_1000;
-        /// Sample-accurate sub-block chunking: a host automation or
-        /// mono-mod event targeting this param splits the audio block
-        /// at its sample offset (see `aura_core::chunked_process`).
-        /// Defaults on; clear with `#[param(chunk = false)]` for
-        /// expensive-to-retarget params (FFT size, lookahead, …).
+        /// Sample-accurate sub-block chunking: a host `PARAM_VALUE`
+        /// targeting this param splits the audio block at its sample
+        /// offset (see `aura_core::chunked_process`). Opt in with
+        /// `#[param(chunk = true)]` (bypass, sequencer on). `PARAM_MOD`
+        /// never splits; last mono amount applies at block start.
         const CHUNKED     = 0b1_0000;
         /// Host may modulate this parameter (CLAP
         /// `CLAP_PARAM_IS_MODULATABLE` + `CLAP_EVENT_PARAM_MOD`).

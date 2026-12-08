@@ -50,8 +50,8 @@ Pre-allocate in `init`/`reset`; `process` only mutates.
 - Smoothers: params reach DSP through smoothers. Ensure `snap_smoothers()` after
   any direct restore; don't fight automation with hand-rolled ramps.
 - Sample-accurate automation differs by format: CLAP applies `CHUNKED` params
-  with block splits; VST3 applies the last point per block. Write DSP that
-  tolerates both.
+  (`#[param(chunk = true)]`) with block splits on `PARAM_VALUE` only; VST3
+  applies the last point per block. Write DSP that tolerates both.
 
 ## Validation
 

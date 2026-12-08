@@ -1,7 +1,7 @@
 # CLAP Guide for AURA
 
 Published API baseline: **AURA 0.16.1** (crates.io).
-Repository workspace: **0.16.1**; notes under `[0.16.1]` in
+Repository workspace: **0.17.0**; notes under `[0.17.0]` in
 [CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-12-05**.
 0.16.0 candidate verification is recorded in
 [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
@@ -103,8 +103,9 @@ Choose a smoothing style and configure it for the sample rate in
 a product; see the parameter API reference.
 
 CLAP splits processing at sample offsets for parameters marked
-`ParamFlags::CHUNKED` (default); `#[param(chunk = false)]` opts out.
-Declare mono modulation with `flags = "modulatable"`; add
+`ParamFlags::CHUNKED`; opt in with `#[param(chunk = true)]` (bypass,
+sequencer on). `PARAM_MOD` never splits — last mono amount applies at
+block start. Declare mono modulation with `flags = "modulatable"`; add
 `modulatable_per_note` for per-note modulation. Per-note offsets arrive in
 `ProcessContext.notes` and require voice-specific handling.
 

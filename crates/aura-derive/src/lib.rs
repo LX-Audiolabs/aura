@@ -64,7 +64,7 @@ mod parse;
 /// | `unit` | `"dB"`, `"Hz"`, `"ms"`, `"s"`, `"%"`, `"st"`, `"pan"`, `"deg"`, `"none"` | `"none"` |
 /// | `flags` | `"automatable \| hidden \| readonly \| bypass \| modulatable \| modulatable_per_note"` | `"automatable"` |
 /// | `smooth` | `"none"`, `"linear(<ms>)"`, `"exp(<ms>)"`, `"log(<ms>)"` (float params only) | `"none"` |
-/// | `chunk` | bool | `true` (`ParamFlags::CHUNKED` set) |
+/// | `chunk` | bool | `false` (`ParamFlags::CHUNKED` opt-in via `chunk = true`) |
 /// | `midi_cc` | `0..=127` | unset (hint only; wrappers ignore) |
 /// | `midi_source` | `"pitchbend"` \| `"pressure"` \| `"program"` | unset (hint only) |
 /// | `midi_channel` | `1..=16` | any channel (hint only) |

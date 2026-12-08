@@ -275,6 +275,81 @@ fn dense_automation_does_not_grow_callback_scratch() {
     assert_eq!(process_status(&statuses), CLAP_PROCESS_CONTINUE);
 }
 
+unsafe extern "C" fn mod_event_count(list: *const clap_input_events) -> u32 {
+    unsafe { &*((*list).ctx.cast::<Vec<clap_event_param_mod>>()) }.len() as u32
+}
+
+unsafe extern "C" fn mod_event_get(
+    list: *const clap_input_events,
+    index: u32,
+) -> *const clap_event_header {
+    let events = unsafe { &*((*list).ctx.cast::<Vec<clap_event_param_mod>>()) };
+    &events[index as usize].header
+}
+
+fn split_mod(time: u32, amount: f64) -> clap_event_param_mod {
+    clap_event_param_mod {
+        header: clap_event_header {
+            size: size_of::<clap_event_param_mod>() as u32,
+            time,
+            space_id: CLAP_CORE_EVENT_SPACE_ID,
+            type_: CLAP_EVENT_PARAM_MOD,
+            flags: 0,
+        },
+        param_id: 1,
+        cookie: ptr::null_mut(),
+        note_id: -1,
+        port_index: -1,
+        channel: -1,
+        key: -1,
+        amount,
+    }
+}
+
+#[test]
+fn dense_param_mod_does_not_split_process_even_when_chunked() {
+    let mut events: Vec<_> = (1..64).map(|i| split_mod(i, 0.01 * f64::from(i))).collect();
+    let input = clap_input_events {
+        ctx: (&raw mut events).cast(),
+        size: Some(mod_event_count),
+        get: Some(mod_event_get),
+    };
+    let block = clap_process {
+        steady_time: -1,
+        frames_count: 64,
+        transport: ptr::null(),
+        audio_inputs: ptr::null(),
+        audio_outputs: ptr::null_mut(),
+        audio_inputs_count: 0,
+        audio_outputs_count: 0,
+        in_events: &input,
+        out_events: ptr::null(),
+    };
+    unsafe {
+        let plugin =
+            factory_create_plugin::<StatusPlugin>(ptr::null(), ptr::null(), c"status".as_ptr());
+        assert!(!plugin.is_null());
+        assert!(plugin_init::<StatusPlugin>(plugin));
+        assert!(plugin_activate::<StatusPlugin>(plugin, 48_000.0, 1, 64));
+        assert!(plugin_start_processing::<StatusPlugin>(plugin));
+        Instance::<StatusPlugin>::from_plugin(plugin).unwrap().state =
+            Some(std::iter::once(ProcessStatus::Continue).collect());
+        let (result, allocations) = counted(|| plugin_process::<StatusPlugin>(plugin, &block));
+        let remaining = Instance::<StatusPlugin>::from_plugin(plugin)
+            .unwrap()
+            .state
+            .as_ref()
+            .unwrap()
+            .len();
+        plugin_stop_processing::<StatusPlugin>(plugin);
+        plugin_deactivate::<StatusPlugin>(plugin);
+        plugin_destroy::<StatusPlugin>(plugin);
+        assert_eq!(allocations, 0, "CLAP callback used allocator");
+        assert_eq!(remaining, 0, "PARAM_MOD must not split process()");
+        assert_eq!(result, CLAP_PROCESS_CONTINUE);
+    }
+}
+
 struct FloodPlugin;
 impl PluginLogic for FloodPlugin {
     type Params = TestParams;

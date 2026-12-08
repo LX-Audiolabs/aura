@@ -2,7 +2,7 @@
 
 CLAP format wrapper for AURA.
 
-Implementation and verification snapshot: **0.16.1**, **2026-12-05**.
+Implementation and verification snapshot: **0.17.0**, **2026-12-08**.
 The public [CLAP support matrix](../../CLAP-SUPPORT.md) is the coverage index:
 supported / partial / not implemented, opt-ins, tests, and separate host evidence.
 
@@ -53,7 +53,7 @@ Entry, factory, audio-ports (mono/stereo + optional sidechain), audio-ports-conf
 
 **Layouts:** `PluginLogic::bus_layouts()` — default stereo. Override with `BusLayout::mono()`, `stereo_and_mono()`, or `.with_sidechain(…)`. Host switches via `clap.audio-ports-config` when more than one layout is declared.
 
-**Sample-accurate automation:** host `PARAM_VALUE` / `PARAM_MOD` with `time > 0` split the block for params with `ParamFlags::CHUNKED` (default). Opt out with `#[param(chunk = false)]`. See `aura_core::chunked_process`.
+**Sample-accurate automation:** host `PARAM_VALUE` with `time > 0` splits the block for params with `ParamFlags::CHUNKED` (opt in via `#[param(chunk = true)]`). `PARAM_MOD` never splits; last mono amount applies at block start. See `aura_core::chunked_process`.
 
 **Modulation:** `#[param(flags = "modulatable")]` → `CLAP_PARAM_IS_MODULATABLE`. Host `PARAM_MOD` is a non-destructive offset; DSP reads `clamp(base + mod)` via smoothers; host UI/`get` stays on base. `note_id < 0` is mono (params). `note_id ≥ 0` is poly — delivered on `ProcessContext.notes` as `NoteEventKind::ParamMod` (does not overwrite mono `set_mod`). Advertise `#[param(flags = "modulatable | modulatable_per_note")]` so hosts send per-note mods.
 

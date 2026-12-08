@@ -89,12 +89,9 @@ fn infos_cover_all_kinds_in_declaration_order() {
 fn flags_and_midi_baked_from_attributes() {
     let p = TestParams::new();
     let infos = p.param_infos();
-    // CHUNKED defaults on; `chunk = false` clears it.
-    assert!(
-        infos[0]
-            .flags
-            .contains(ParamFlags::AUTOMATABLE | ParamFlags::CHUNKED)
-    );
+    // CHUNKED defaults off; `chunk = false` is explicit no-op on the bit.
+    assert!(infos[0].flags.contains(ParamFlags::AUTOMATABLE));
+    assert!(!infos[0].flags.contains(ParamFlags::CHUNKED));
     assert!(infos[4].flags.contains(ParamFlags::AUTOMATABLE));
     assert!(!infos[4].flags.contains(ParamFlags::CHUNKED));
     assert_eq!(infos[4].midi_map, Some(MidiSource::Cc(74)));

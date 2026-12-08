@@ -37,11 +37,11 @@ use aura_core::events::{ParamEvent, ParamEventQueue};
 use aura_core::info::PluginCategory;
 use aura_core::transport::Transport;
 use aura_core::{
-    AudioBuffer, AudioConfig, BusLayout, ChannelConfig, NoteBuffer, NoteEvent, NoteEventKind,
-    NoteExpression, NoteTarget, PluginLogic, ProcessContext, ProcessMode, ProcessStatus,
-    RemoteControlsPage, TimedParamEvent, Tuning, append_ump_as_notes_for_type, apply_non_chunked,
-    host_callback, host_callback_with, layout_at, route_param_mod, route_param_value,
-    split_points_into,
+    AudioBuffer, AudioConfig, BusLayout, ChannelConfig, ChunkedIds, NoteBuffer, NoteEvent,
+    NoteEventKind, NoteExpression, NoteTarget, PluginLogic, ProcessContext, ProcessMode,
+    ProcessStatus, RemoteControlsPage, TimedParamEvent, Tuning, append_ump_as_notes_for_type,
+    apply_non_chunked, host_callback, host_callback_with, layout_at, route_param_mod,
+    route_param_value, split_points_into,
 };
 use aura_core::{MidiBuffer, MidiMessage, Ump, UmpBuffer};
 use aura_params::{ParamFlags, ParamInfo, ParamRange, Params};
@@ -243,6 +243,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
 
     let params = Arc::new(L::Params::default());
     let param_infos = params.param_infos();
+    let chunked_ids = ChunkedIds::from_infos(&param_infos);
     let layouts = L::bus_layouts();
     let param_events = Arc::new(ParamEventQueue::with_params(
         param_infos.iter().map(|info| info.id),
@@ -253,7 +254,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
     let instance = Box::new(Instance::<L> {
         host,
         params,
-        param_infos,
+        chunked_ids,
         layouts,
         editor: None,
         param_events,
@@ -420,7 +421,8 @@ impl<L: PluginLogic> InstanceHandle<L> {
 pub(crate) struct Instance<L: PluginLogic> {
     pub(crate) host: *const clap_host,
     pub(crate) params: Arc<L::Params>,
-    param_infos: Vec<ParamInfo>,
+    /// Built once at create. Audio-thread CHUNKED id lookup is O(1).
+    chunked_ids: ChunkedIds,
     layouts: Vec<BusLayout>,
     /// Created on the main thread in `plugin_init`; `None` = no GUI.
     editor: Option<Box<dyn Editor>>,
@@ -946,16 +948,15 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
         }
         let main_out_for_buf = main_out_ch.min(out_ch);
 
-        // Sample-accurate: non-CHUNKED params apply at block start; CHUNKED
-        // params split the block at their event times.
-        let infos = &inst.param_infos;
-        apply_non_chunked(&*inst.params, &inst.scratch.timed, infos);
+        // Non-CHUNKED values and every PARAM_MOD apply at block start.
+        // CHUNKED PARAM_VALUE splits the block at event times.
+        apply_non_chunked(&*inst.params, &inst.scratch.timed, &inst.chunked_ids);
         let frames_u = frames as u32;
         split_points_into(
             &mut inst.scratch.splits,
             frames_u,
             &inst.scratch.timed,
-            infos,
+            &inst.chunked_ids,
         );
         for ev in &inst.scratch.tuning_events {
             let t = ev.sample_offset;
@@ -996,7 +997,7 @@ unsafe extern "C" fn plugin_process<L: PluginLogic>(
                 .timed
                 .partition_point(|event| event.sample_offset() <= time);
             for event in &inst.scratch.timed[first..last] {
-                if aura_core::is_split_event(event, infos) {
+                if aura_core::is_split_event(event, &inst.chunked_ids) {
                     aura_core::apply_event(&*inst.params, *event);
                 }
             }

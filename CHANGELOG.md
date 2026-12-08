@@ -7,6 +7,29 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.0] - 2026-12-08
+
+### Migration from 0.16.x
+
+- Update `lx-aura` / `lx-aura-*` together from `0.16` to `0.17`.
+- `#[param]` no longer sets `ParamFlags::CHUNKED` by default. Sample-accurate
+  `PARAM_VALUE` splits need `#[param(chunk = true)]` (bypass, sequencer on).
+- `PARAM_MOD` never splits. Last mono amount applies at block start, even on
+  a CHUNKED param.
+- `aura-core` helpers `is_split_event`, `split_points`, `split_points_into`,
+  `apply_non_chunked`, and `apply_at_time` take `&ChunkedIds` instead of
+  `&[ParamInfo]`. `PluginLogic` is unchanged. Plugin authors on the umbrella
+  crate do not change process code.
+
+### Changed
+
+- CLAP process splitting is opt-in. `ParamFlags::CHUNKED` defaults off
+  (`#[param(chunk = true)]` to enable). `PARAM_MOD` never splits; last
+  mono amount applies at block start. `PARAM_VALUE` on a CHUNKED param
+  still splits sample-accurately. CHUNKED id lookup is O(1).
+  Hosts that flood `PARAM_MOD` (Bitwig) no longer 1-sample-chunk
+  `process()`. Opt in for edges (bypass, sequencer on).
+
 ## [0.16.1] - 2026-12-05
 
 ### Changed
@@ -787,7 +810,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...HEAD
+[0.17.0]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/LX-Audiolabs/aura/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/LX-Audiolabs/aura/compare/v0.14.7...v0.15.0

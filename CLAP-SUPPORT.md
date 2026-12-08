@@ -27,7 +27,7 @@ named hooks belong to `PluginLogic`.
 |-----------|--------|---------------------------|----------------|
 | audio-ports | Partial | `bus_layouts()`: mono/stereo main, one optional sidechain, one aux; not arbitrary bus graphs | Layout unit test; smoke plugins |
 | audio-ports-config | Partial | Exposed only for multiple declared layouts; LV2/VST3 rules differ | Source; validator layout tests where applicable |
-| params | Supported | Stable numeric IDs, value/text conversion, flush/gestures, CHUNKED automation; mono/per-note modulation handled separately | Validator parameter cases; notes/poly-mod tests |
+| params | Supported | Stable numeric IDs, value/text conversion, flush/gestures, opt-in CHUNKED `PARAM_VALUE` splits; `PARAM_MOD` at block start; mono/per-note modulation handled separately | Validator parameter cases; notes/poly-mod tests |
 | remote-controls | Supported | Group-derived pages or `remote_control_pages()`; eight slots per page, excess explicit IDs dropped | Eight page-generation/curation tests |
 | latency | Supported | `latency(&state)`, cached samples, host notification/restart on change | Cache unit test; non-zero DAW PDC not freshly verified |
 | tail | Supported | `tail_length(&state)`, cached sample count | Source; dedicated host-tail proof not recorded |

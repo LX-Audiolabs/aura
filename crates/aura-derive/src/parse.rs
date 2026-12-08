@@ -104,10 +104,10 @@ pub(crate) struct ParamAttrs {
     pub(crate) default: Option<f64>,
     pub(crate) unit: Option<String>,
     pub(crate) flags: Option<String>,
-    /// Set by `#[param(chunk = false)]` on parameters too expensive to
-    /// retarget mid-block (FFT sizes, lookahead, etc.). `None` means
-    /// "use the default" (`true`). Drives the `ParamFlags::CHUNKED`
-    /// bit in `gen_param_info_literal`.
+    /// Set by `#[param(chunk = true)]` on parameters that need sample-
+    /// accurate `PARAM_VALUE` splits (bypass, sequencer on). `None` means
+    /// the default (`false`). Drives the `ParamFlags::CHUNKED` bit in
+    /// `gen_param_info_literal`.
     pub(crate) chunk: Option<bool>,
     /// Default host MIDI-learn binding source, set by `midi_cc = N`
     /// or `midi_source = "pitchbend" | "pressure" | "program"` (at
@@ -374,7 +374,7 @@ pub(crate) fn parse_param_attrs(field: &syn::Field) -> ParamAttrs {
                             syn::Error::new_spanned(
                                 other,
                                 "`#[param(chunk = ...)]` expects a bool literal (e.g. \
-                                 `chunk = false` for params too expensive to retarget mid-block)",
+                                 `chunk = true` for sample-accurate PARAM_VALUE splits)",
                             ),
                         ),
                     }
