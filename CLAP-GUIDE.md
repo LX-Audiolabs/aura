@@ -1,12 +1,12 @@
 # CLAP Guide for AURA
 
-Published API baseline: **AURA 0.16.1** (crates.io).
+Published API baseline: **AURA 0.17.0** (crates.io).
 Repository workspace: **0.17.0**; notes under `[0.17.0]` in
-[CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-12-05**.
+[CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-12-08**.
 0.16.0 candidate verification is recorded in
 [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
-Versioned API: [docs.rs/lx-aura/0.16.1](https://docs.rs/lx-aura/0.16.1/aura/).
+Versioned API: [docs.rs/lx-aura/0.17.0](https://docs.rs/lx-aura/0.17.0/aura/).
 This guide uses the same parameter macro and
 `PluginLogic` surface as the [README](README.md). Repository examples follow the
 checkout; they may include changes newer than the published release.
@@ -25,7 +25,7 @@ edition = "2024"
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
-lx-aura = { version = "=0.16.1", default-features = false, features = ["clap"] }
+lx-aura = { version = "=0.17.0", default-features = false, features = ["clap"] }
 ```
 
 Put this complete, headless gain plugin in `src/lib.rs`:
@@ -112,7 +112,7 @@ block start. Declare mono modulation with `flags = "modulatable"`; add
 UI edits and host gestures go through the editor's `PluginContext` bridge.
 Direct parameter writes alone do not describe a complete host automation gesture.
 See [smoke-gain](examples/smoke-gain/src/lib.rs) for Slint integration and
-the [editor bridge API](https://docs.rs/lx-aura-core/0.16.1/aura_core/editor/index.html)
+the [editor bridge API](https://docs.rs/lx-aura-core/0.17.0/aura_core/editor/index.html)
 for the host-facing contract.
 
 ## Slint GUI
@@ -173,7 +173,7 @@ testing; implemented callbacks do not establish compatibility across all hosts.
 AURA implements a selected CLAP surface, not every CLAP extension.
 The [support matrix](CLAP-SUPPORT.md) covers the locked bindings' extension set,
 exposure conditions, implementation limits, local tests, and host evidence for
-the published 0.16.1 release. Unsupported does not automatically mean planned.
+the published 0.17.0 release. Unsupported does not automatically mean planned.
 These author hooks describe implementation entry points, not a host certification matrix:
 
 | Capability | Author API / condition |
@@ -224,7 +224,7 @@ test. A validator run also does not replace state round-trip or real-host tests.
 
 ## Further reading
 
-- [Versioned API reference (0.16.1)](https://docs.rs/lx-aura/0.16.1/aura/)
+- [Versioned API reference (0.17.0)](https://docs.rs/lx-aura/0.17.0/aura/)
 - [README and CLI quickstart](README.md)
 - [CLAP specification](https://github.com/free-audio/clap)
 - [Slint](https://slint.dev/)

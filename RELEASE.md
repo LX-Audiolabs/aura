@@ -203,6 +203,21 @@ Workspace checks for 0.16.1: `cargo fmt --all -- --check`, Clippy
 `cargo test --workspace --exclude lx-aura-lv2` passed on Windows. CLAP
 validator and DAW host matrices were not rerun for this patch.
 
+## 0.17.0 publication (2026-12-08)
+
+`cargo publish --workspace --locked` completed from release commit
+`24d9caa7171e6e254128dd819997f5ce515f726c`. All 13 publishable crates are
+available as 0.17.0 and not yanked (`lx-aura` crates.io API). The annotated
+`v0.17.0` tag identifies that packaged commit. Follow-up documentation
+(published baseline) lives on later `main` commits and must not move the tag.
+Forgejo `git push origin main --tags` failed from this machine (`192.168.129.29:3000`
+unreachable); retry from a host that can reach origin.
+
+Workspace checks for 0.17.0: `cargo fmt --all --check`, Clippy
+`--workspace --all-targets -- -D warnings`, and `cargo test --workspace`
+passed on Windows. `cargo test --locked -p aura-docs` passed. CLAP
+validator and DAW host matrices were not rerun for this minor.
+
 ## Publish and verify
 
 - [ ] Confirm the release commit contains the intended code, docs, migration
