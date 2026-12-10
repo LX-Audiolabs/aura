@@ -7,7 +7,7 @@
 //! Karplus–Strong pluck.
 //!
 //! Submodule layout:
-//! - [`core`] — [`Waveform`], [`Oscillator`], [`polyblep`], [`polyblamp`]
+//! - [`core`] — [`Waveform`], [`Oscillator`], [`polyblep`], [`polyblamp`], [`polyblamp4`]
 //! - [`dsf`] — [`DsfSaw`], [`DsfSquare`] (Moorer DSF, fundsp port)
 //! - [`phase_distortion`] — [`PhaseDistortionOscillator`] (phase-distortion / vector-synthesis)
 //! - [`soft_saw`] — [`SoftSaw`] (`1/n²` wavetable, fundsp soft-saw)
@@ -28,7 +28,7 @@ pub mod sub;
 pub mod sync;
 pub mod unison;
 
-pub use core::{Oscillator, Waveform, polyblamp, polyblep};
+pub use core::{Oscillator, Waveform, polyblamp, polyblamp4, polyblep};
 pub use dsf::{DsfSaw, DsfSquare};
 pub use phase_distortion::{PhaseDistortionOscillator, wavefold};
 pub use pluck::Pluck;

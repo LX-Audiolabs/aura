@@ -15,7 +15,7 @@ use aura_dsp::envelope::{Adsr, EnvelopeSegment, MultiStageEnvelope};
 use aura_dsp::filter::{BiquadFilter, FilterType, StateVariableFilter};
 use aura_dsp::modulation::{FmModulator, Lfo, LfoShape, RingModulator};
 use aura_dsp::noise::{NoiseGenerator, NoiseType};
-use aura_dsp::oscillator::{Oscillator, Waveform, polyblamp, polyblep};
+use aura_dsp::oscillator::{Oscillator, Waveform, polyblamp, polyblamp4, polyblep};
 use aura_dsp::tuning;
 use aura_dsp::wavetable::{MorphWavetable, Wavetable, WavetableOscillator};
 
@@ -37,6 +37,38 @@ fn polyblamp_public_contract() {
     ] {
         assert_eq!(polyblamp(t, d), 0.0);
         assert_eq!(polyblep(t, d), 0.0);
+    }
+}
+
+/// 4-point PolyBLAMP (Esqueda/Välimäki/Bilbao DAFx-16 Table 1): unit slope-jump
+/// residual scaled by `dt`, ±2-sample support around phase wrap, finite guards.
+#[test]
+fn polyblamp4_public_contract() {
+    let dt = 0.01_f32;
+    // Mid-cycle: outside ±2 samples → 0.
+    assert!((polyblamp4(0.5, dt) - 0.0).abs() < f32::EPSILON);
+    // On the discontinuity (t=0): residual(0)=7/30, scale by dt.
+    let on_edge = polyblamp4(0.0, dt);
+    assert!((on_edge - dt * 7.0 / 30.0).abs() < 1e-6);
+    // Symmetric before/after wrap for unit residual (even in sample distance).
+    let after = polyblamp4(0.5 * dt, dt);
+    let before = polyblamp4(1.0 - 0.5 * dt, dt);
+    assert!((after - before).abs() < 1e-6);
+    assert!(after > 0.0);
+    // Joint at |u|=1: residual = 1/120, continuous across inner/outer lobe.
+    let joint = polyblamp4(dt, dt);
+    assert!((joint - dt / 120.0).abs() < 1e-6);
+    // Outer lobe dies at |u|=2.
+    assert!((polyblamp4(2.0 * dt, dt) - 0.0).abs() < 1e-6);
+    for (t, d) in [
+        (f32::NAN, dt),
+        (0.0, f32::NAN),
+        (0.0, 0.0),
+        (0.0, -0.1),
+        (f32::INFINITY, dt),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(polyblamp4(t, d), 0.0);
     }
 }
 
