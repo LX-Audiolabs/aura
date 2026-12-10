@@ -7,6 +7,13 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Wheel events used position `(0, 0)` instead of the last cursor position.
+  Scroll hit-testing (Flickable, ListView, overlays) was dead except at the
+  top-left. `baseview` has no wheel coordinates; AURA already tracks the
+  cursor for clicks — wheel now uses that too.
+
 ## [0.17.0] - 2026-12-08
 
 ### Migration from 0.16.x

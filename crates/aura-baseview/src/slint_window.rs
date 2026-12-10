@@ -1148,12 +1148,14 @@ where
                         }
                     }
                     baseview::MouseEvent::WheelScrolled { delta, .. } => {
+                        // baseview has no position on WheelScrolled; same as
+                        // ButtonPressed/Released — use last CursorMoved.
                         let (delta_x, delta_y) = match delta {
                             baseview::ScrollDelta::Lines { x, y } => (x * 20.0, y * 20.0),
                             baseview::ScrollDelta::Pixels { x, y } => (x, y),
                         };
                         WindowEvent::PointerScrolled {
-                            position: LogicalPosition::new(0.0, 0.0),
+                            position: *self.last_cursor_pos.borrow(),
                             delta_x,
                             delta_y,
                         }
