@@ -2,7 +2,7 @@
 
 CLAP format wrapper for AURA.
 
-Implementation and verification snapshot: **0.17.1**, **2026-12-10**.
+Implementation and verification snapshot: **0.17.2**, **2026-12-10**.
 The public [CLAP support matrix](../../CLAP-SUPPORT.md) is the coverage index:
 supported / partial / not implemented, opt-ins, tests, and separate host evidence.
 

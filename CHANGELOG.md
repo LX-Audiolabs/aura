@@ -7,6 +7,13 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-10
+
+### Migration from 0.17.1
+
+- Additive DSP API only. No state or param-ID change. Update `lx-aura` /
+  `lx-aura-*` together from `0.17.1` to `0.17.2`.
+
 ### Added
 
 - Exported `aura_dsp::oscillator::polyblamp` (slope residual) next to `polyblep`,
@@ -844,7 +851,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...v0.16.1

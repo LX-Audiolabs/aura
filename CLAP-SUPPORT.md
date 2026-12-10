@@ -1,6 +1,6 @@
 # CLAP support matrix
 
-Implementation snapshot: **AURA 0.17.1** checkout. CLAP validator/host evidence
+Implementation snapshot: **AURA 0.17.2** checkout. CLAP validator/host evidence
 below is the **0.16.0** run (source `adb14f1`, checked **2026-12-04**, published
 `5ad2f2b`). 0.17.0 did not rerun those hosts. This page is coverage, not a
 certification of every extension or host.
