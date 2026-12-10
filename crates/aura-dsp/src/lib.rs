@@ -27,10 +27,12 @@
 //! Older nonlinear kernels (Moog's f64 ADAA primitive and Steiner's f64 state)
 //! retain their scalar implementation; this is not a claim that all historical DSP complies.
 //!
-//! AURA's CLAP/VST3/LV2 wrappers enable FTZ/DAZ once per callback on `x86_64` and
-//! restore the host environment. Standalone DSP users must do so themselves
-//! with [`fx::FtzDazGuard`]; on other architectures the product/host must enable
-//! its platform denormal mode. Block kernels do not flush every sample.
+//! AURA's CLAP/VST3/LV2 wrappers enable hardware FTZ/DAZ once per callback on
+//! `x86_64` and restore the host MXCSR. rustc documents changing the DAZ bit
+//! around ordinary Rust FP as UB; the guard is that industry callback hole,
+//! not a defined `process()` contract. Standalone DSP users must create
+//! [`fx::FtzDazGuard`] themselves; on other architectures the product/host must
+//! enable its platform denormal mode. Block kernels do not flush every sample.
 //!
 //! ## Quick Start
 //!

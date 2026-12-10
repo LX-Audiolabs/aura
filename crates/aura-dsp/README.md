@@ -14,9 +14,10 @@ mode at the callback edge. No allocation or locks after construction.
 New hot-DSP PRs must include a failing regression plus assembly or Criterion
 evidence. Reject new per-sample wrapped/f64/sample-callback converter loops;
 explain unavoidable scalar recurrences explicitly.
-AURA CLAP/VST3/LV2 wrappers set/restore FTZ/DAZ on x86_64. Standalone products
-use `fx::FtzDazGuard`; on other architectures the host/product must set its
-platform denormal mode. The guard is thread-bound.
+AURA CLAP/VST3/LV2 wrappers set/restore hardware FTZ/DAZ on x86_64 (accepted
+rustc UB around ordinary `process()` FP; same hole as JUCE ScopedNoDenormals).
+Standalone products use `fx::FtzDazGuard`; on other architectures the
+host/product must set its platform denormal mode. The guard is thread-bound.
 
 Use `BiquadFilter::process_buffer`, `fx::Biquad::process_buffer`,
 `DcBlocker::process_block`, and `dsp_util::mix_add` for contiguous audio.
@@ -60,7 +61,7 @@ transition extends to 28.8 kHz. Host Nyquist is attenuated by approximately
 
 ### Block nonlinear processing (opt-in IIR)
 
-```rust
+```rust,no_run
 use aura_dsp::{filter::{BiquadFilter, FilterType}, oversampling::Oversampler2xIir};
 let _denormals = aura_dsp::fx::FtzDazGuard::new();
 let mut os = Oversampler2xIir::new();

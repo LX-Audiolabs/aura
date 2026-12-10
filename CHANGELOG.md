@@ -14,6 +14,17 @@ Versioning: [SemVer](https://semver.org/).
 - No API or state change. Update `lx-aura` / `lx-aura-*` together from
   `0.17.0` to `0.17.1`.
 
+### Changed
+
+- `FtzDazGuard` writes MXCSR with `stmxcsr`/`ldmxcsr` instead of deprecated
+  `_mm_setcsr`. Hardware FTZ+DAZ stays on at the x86_64 callback edge so
+  decaying IIR cannot stall the audio thread. rustc still documents changing
+  the DAZ bit around ordinary Rust FP as immediate UB; AURA accepts that as
+  the same host-callback hole as JUCE `ScopedNoDenormals`. The CSR sequence
+  does **not** define `PluginLogic::process`. Incoming rounding/masks are
+  preserved (`old | 0x8040`). Drop restores the captured MXCSR, including on
+  panic. Tests no longer mutate MXCSR from ordinary Rust.
+
 ### Fixed
 
 - Wheel events used position `(0, 0)` instead of the last cursor position.

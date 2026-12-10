@@ -154,11 +154,23 @@ impl ProcessContext {
     }
 }
 
-/// RAII guard that enables Flush-To-Zero and Denormals-Are-Zero on `x86_64`
-/// for the duration of the current scope and restores the previous MXCSR
-/// value when dropped. Thread-bound: create/drop on the processing thread.
-/// On non-`x86_64` targets this is a no-op; the host/product must enable the
-/// platform denormal mode once at its callback edge.
+/// RAII guard that ORs Flush-To-Zero and Denormals-Are-Zero into MXCSR on
+/// `x86_64` and restores the captured MXCSR on drop.
+///
+/// rustc documents changing the DAZ bit around ordinary Rust floating-point
+/// as immediate UB (`core::arch::x86_64::_mm_setcsr`). AURA still enables
+/// hardware FTZ+DAZ at the host callback edge so decaying IIR/reverb cannot
+/// stall the audio thread — the same industry hole as JUCE
+/// `ScopedNoDenormals`. The CSR write/restore live in `asm!`
+/// (`stmxcsr`/`ldmxcsr`). [`crate::plugin::PluginLogic::process`] and format
+/// glue stay ordinary Rust FP **outside** those blocks and are **not**
+/// thereby defined.
+///
+/// Incoming rounding and exception-mask bits are preserved (`old | 0x8040`).
+/// Drop restores the captured value, including on panic unwind inside
+/// [`crate::host_fence::realtime_callback_with`]. Thread-bound (`!Send` /
+/// `!Sync`). Non-`x86_64` is a no-op; the host/product owns that platform
+/// denormal mode.
 pub struct FtzDazGuard {
     #[cfg(target_arch = "x86_64")]
     old_csr: u32,
@@ -166,16 +178,30 @@ pub struct FtzDazGuard {
 }
 
 impl FtzDazGuard {
-    /// Capture the current MXCSR, set FTZ/DAZ, and return the guard.
+    /// Capture MXCSR, OR FTZ/DAZ, return the guard.
     #[must_use]
-    #[allow(deprecated)]
     pub fn new() -> Self {
         #[cfg(target_arch = "x86_64")]
         {
-            // SAFETY: SSE/MXCSR is available on every x86_64 target.
-            let old_csr = unsafe { std::arch::x86_64::_mm_getcsr() };
-            // SAFETY: Only documented FTZ/DAZ bits are added to valid MXCSR.
-            unsafe { std::arch::x86_64::_mm_setcsr(old_csr | 0x8040) };
+            let mut old_csr = 0u32;
+            let mut enabled = 0u32;
+            // SAFETY: SSE/MXCSR exists on every x86_64 target. This block
+            // only reads/writes MXCSR. It does not define later Rust FP
+            // under the new DAZ mode.
+            unsafe {
+                core::arch::asm!(
+                    "stmxcsr [{old}]",
+                    "mov {tmp:e}, [{old}]",
+                    "or {tmp:e}, 0x8040",
+                    "mov [{enabled}], {tmp:e}",
+                    "ldmxcsr [{enabled}]",
+                    old = in(reg) &raw mut old_csr,
+                    enabled = in(reg) &raw mut enabled,
+                    tmp = out(reg) _,
+                    options(nostack),
+                );
+            }
+            let _ = enabled;
             Self {
                 old_csr,
                 thread: std::marker::PhantomData,
@@ -197,29 +223,85 @@ impl Default for FtzDazGuard {
 }
 
 impl Drop for FtzDazGuard {
-    #[allow(deprecated)]
     fn drop(&mut self) {
         #[cfg(target_arch = "x86_64")]
-        // SAFETY: Restore the saved MXCSR on the same thread.
+        // SAFETY: Restore the captured MXCSR on the same thread. Does not
+        // define Rust FP that ran between `new` and `drop`.
         unsafe {
-            std::arch::x86_64::_mm_setcsr(self.old_csr);
+            core::arch::asm!(
+                "ldmxcsr [{old}]",
+                old = in(reg) &raw const self.old_csr,
+                options(nostack, preserves_flags),
+            );
         }
     }
 }
 
 #[cfg(all(test, target_arch = "x86_64"))]
 mod ftz_tests {
+    /// Hardware CSR sequence in one `asm!` block. Does not call
+    /// [`super::FtzDazGuard`] — rustc still treats DAZ changes around
+    /// ordinary Rust FP as UB, so tests must not observe MXCSR from Rust.
     #[test]
-    #[allow(deprecated)]
-    fn callback_guard_enables_ftz_daz_and_restores_caller_environment() {
-        let saved = unsafe { std::arch::x86_64::_mm_getcsr() };
-        unsafe { std::arch::x86_64::_mm_setcsr(saved & !0x8040) };
-        {
-            let _guard = super::FtzDazGuard::new();
-            assert_eq!(unsafe { std::arch::x86_64::_mm_getcsr() } & 0x8040, 0x8040);
+    fn csr_or_ftz_daz_and_restore_inside_one_asm_block() {
+        let mut old = 0u32;
+        let mut enabled = 0u32;
+        let mut restored = 0u32;
+        unsafe {
+            core::arch::asm!(
+                "stmxcsr [{old}]",
+                "mov {tmp:e}, [{old}]",
+                "and {tmp:e}, {clear}",
+                "or {tmp:e}, 0x8040",
+                "mov [{enabled}], {tmp:e}",
+                "ldmxcsr [{enabled}]",
+                "stmxcsr [{enabled}]",
+                "ldmxcsr [{old}]",
+                "stmxcsr [{restored}]",
+                old = in(reg) &raw mut old,
+                enabled = in(reg) &raw mut enabled,
+                restored = in(reg) &raw mut restored,
+                tmp = out(reg) _,
+                clear = const !0x8040u32,
+                options(nostack),
+            );
         }
-        let restored = unsafe { std::arch::x86_64::_mm_getcsr() };
-        unsafe { std::arch::x86_64::_mm_setcsr(saved) };
-        assert_eq!(restored, saved & !0x8040);
+        assert_eq!(enabled & 0x8040, 0x8040);
+        assert_eq!(enabled & !0x8040, old & !0x8040);
+        assert_eq!(restored, old);
+    }
+
+    /// Empirical FTZ: tiny normals underflow to zero inside the same `asm!`
+    /// block as set/restore. Not a compiler-contract proof for `process()`.
+    #[test]
+    fn hardware_ftz_flushes_underflow_product_inside_one_asm_block() {
+        let x = 1.0e-20_f32;
+        let mut old = 0u32;
+        let mut enabled = 0u32;
+        let product: f32;
+        unsafe {
+            core::arch::asm!(
+                "stmxcsr [{old}]",
+                "mov {tmp:e}, [{old}]",
+                "or {tmp:e}, 0x8040",
+                "mov [{enabled}], {tmp:e}",
+                "ldmxcsr [{enabled}]",
+                "mulss {x}, {x}",
+                "ldmxcsr [{old}]",
+                old = in(reg) &raw mut old,
+                enabled = in(reg) &raw mut enabled,
+                x = inout(xmm_reg) x => product,
+                tmp = out(reg) _,
+                options(nostack),
+            );
+        }
+        let _ = enabled;
+        assert_eq!(product, 0.0);
+    }
+
+    #[test]
+    fn ieee_default_keeps_subnormal_times_two() {
+        let x = f32::from_bits(1);
+        assert_eq!((x * 2.0).to_bits(), 2);
     }
 }

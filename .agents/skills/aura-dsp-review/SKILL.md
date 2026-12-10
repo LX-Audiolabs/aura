@@ -37,10 +37,18 @@ Pre-allocate in `init`/`reset`; `process` only mutates.
 ## FTZ / DAZ (denormals)
 
 - `aura::FtzDazGuard` (`aura_core::process::FtzDazGuard`, re-exported as
-  `aura_dsp::fx::FtzDazGuard`) sets FTZ/DAZ on `x86_64` and restores MXCSR on
-  drop. The format wrappers enable it once per callback edge.
+  `aura_dsp::fx::FtzDazGuard`) ORs FTZ+DAZ into MXCSR on `x86_64` (`stmxcsr`/
+  `ldmxcsr`) and restores the captured value on drop. Format wrappers enable
+  it once per callback edge, inside `realtime_callback_with` so Drop runs on
+  panic.
+- rustc documents changing the DAZ bit around ordinary Rust FP as immediate
+  UB. The CSR `asm!` does **not** define `PluginLogic::process`. AURA keeps
+  hardware FTZ so decaying IIR cannot stall the audio thread (JUCE
+  `ScopedNoDenormals` analogue). Do not disable the guard to "fix" the UB.
 - Standalone DSP users (no format wrapper) must create the guard themselves at
   the callback edge — otherwise denormals can stall scalar IIR/filter kernels.
+- Tests must not call `_mm_setcsr` / `_mm_getcsr` or observe MXCSR from
+  ordinary Rust. Empiricism ("no spike") is not a compiler-contract proof.
 - On non-`x86_64` it's a no-op; the host/product owns the platform denormal mode.
 
 ## Numeric checks (AURA specifics)
