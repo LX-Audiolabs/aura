@@ -10,17 +10,16 @@
 CLAP-first plugin framework for **LX Audiolabs**.\
 Runtime + formats + build + CLI live here.
 
-Published API baseline: **0.17.0** ([crates.io](https://crates.io/crates/lx-aura/0.17.0)).
-Repository workspace is **0.17.1** — see `[0.17.1]` in
-[CHANGELOG.md](CHANGELOG.md). Versioned API:
-[docs.rs/lx-aura/0.17.0](https://docs.rs/lx-aura/0.17.0/aura/).
+Published API baseline: **0.17.1** ([crates.io](https://crates.io/crates/lx-aura/0.17.1)).
+See `[0.17.1]` in [CHANGELOG.md](CHANGELOG.md). Versioned API:
+[docs.rs/lx-aura/0.17.1](https://docs.rs/lx-aura/0.17.1/aura/).
 Quickstart and smoke examples follow the checkout.
 Candidate verification (2026-12-04), warnings and remaining platform checks are
 recorded in [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 | | |
 |--|--|
-| **Status** | **0.17.0 published** (wgpu default, dual GL ship path, native Linux VST3); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
+| **Status** | **0.17.1 published** (wgpu default, dual GL ship path, native Linux VST3); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
 | **Dependency** | `lx-aura` / `lx-aura-*` published to crates.io; `aura-host` / `aura-hot` / examples path-only (`publish = false`) |
 | **License** | [GPL-3.0-or-later](./LICENSE) |
 | **Rust** | 1.95+ MSRV (stable channel in `rust-toolchain.toml`), edition 2024 |
@@ -194,7 +193,7 @@ cargo aura doctor
 version string does not prove its source commit; record the installation revision
 when updating the fork. The pin above is a tooling baseline, not an automatic
 update policy. Reinstall `cargo-aura` from this checkout if an older installed
-CLI does not have the command. Published crates.io baseline is 0.17.0; checkout is 0.17.1.
+CLI does not have the command. Published crates.io baseline is 0.17.1.
 
 ### Build / test the framework
 
@@ -300,7 +299,7 @@ aura::export!(MyGain);
 
 Param IDs are **required and wire-stable** — reordering fields does not renumber automation.
 
-More detail: the [versioned API reference](https://docs.rs/lx-aura/0.17.0/aura/),
+More detail: the [versioned API reference](https://docs.rs/lx-aura/0.17.1/aura/),
 local crate docs (`cargo doc -p lx-aura --features clap --open`), and
 [crates/aura-clap/README.md](./crates/aura-clap/README.md).
 
@@ -318,7 +317,7 @@ local crate docs (`cargo doc -p lx-aura --features clap --open`), and
 | Latency / remote-controls / tail / render | done |
 | VST3 (Win/mac/Linux) | done (Win/mac host smoke; Linux GUI smoke open) |
 | LV2 (Linux) | WIP (process/params/state + TTL + UI ext) |
-| crates.io publish | **0.17.0** published (`lx-aura` and 12 supporting crates) |
+| crates.io publish | **0.17.1** published (`lx-aura` and 12 supporting crates) |
 | `clap.preset-load` + factory discovery | done (`factory_presets`) |
 | Poly mod / note expression | done (CLAP → `ProcessContext.notes`; `NoteVoiceTable` + `NOTE_END`) |
 | Native MIDI 2 process | done (`ProcessContext.ump` / `ump_out`; 7-bit `midi` remains) |
