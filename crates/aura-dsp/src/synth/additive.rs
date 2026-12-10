@@ -313,9 +313,9 @@ mod tests {
         // At 8000 Hz sample rate, partials above 4000 Hz should be silent.
         let synth = AdditiveSynth::new(1000.0, 8, 8000.0).unwrap();
         // Partials 5-8 (5000, 6000, 7000, 8000 Hz) should have zero amplitude.
-        for i in 4..synth.partials.len() {
+        for (i, partial) in synth.partials.iter().enumerate().skip(4) {
             assert!(
-                synth.partials[i].amplitude == 0.0,
+                partial.amplitude == 0.0,
                 "partial {} should be zeroed (above Nyquist)",
                 i + 1
             );
