@@ -15,9 +15,30 @@ use aura_dsp::envelope::{Adsr, EnvelopeSegment, MultiStageEnvelope};
 use aura_dsp::filter::{BiquadFilter, FilterType, StateVariableFilter};
 use aura_dsp::modulation::{FmModulator, Lfo, LfoShape, RingModulator};
 use aura_dsp::noise::{NoiseGenerator, NoiseType};
-use aura_dsp::oscillator::{Oscillator, Waveform};
+use aura_dsp::oscillator::{Oscillator, Waveform, polyblamp, polyblep};
 use aura_dsp::tuning;
 use aura_dsp::wavetable::{MorphWavetable, Wavetable, WavetableOscillator};
+
+/// Public PolyBLAMP kernel: slope residual at wraps, zero mid-cycle, finite guards.
+#[test]
+fn polyblamp_public_contract() {
+    let dt = 0.01_f32;
+    assert!((polyblamp(0.5, dt) - 0.0).abs() < f32::EPSILON);
+    assert!(polyblamp(0.001, dt) > 0.0);
+    assert!(polyblamp(0.999, dt) > 0.0);
+    // Same invalid inputs as polyblep → 0 residual.
+    for (t, d) in [
+        (f32::NAN, dt),
+        (0.0, f32::NAN),
+        (0.0, 0.0),
+        (0.0, -0.1),
+        (f32::INFINITY, dt),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(polyblamp(t, d), 0.0);
+        assert_eq!(polyblep(t, d), 0.0);
+    }
+}
 
 /// Test that a 440 Hz sine wave has the correct period.
 ///

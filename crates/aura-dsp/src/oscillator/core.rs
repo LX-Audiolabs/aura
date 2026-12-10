@@ -1,4 +1,4 @@
-//! Core oscillator: [`Waveform`], [`Oscillator`], and the [`polyblep`] kernel.
+//! Core oscillator: [`Waveform`], [`Oscillator`], and the [`polyblep`] / [`polyblamp`] kernels.
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -62,12 +62,19 @@ pub fn polyblep(t: f32, dt: f32) -> f32 {
     }
 }
 
-/// Integral of the BLEP residual, used at triangle slope discontinuities.
+/// Two-point `PolyBLAMP` residual (integral of BLEP) for unit-phase slope jumps.
+///
+/// Use at derivative discontinuities (triangle peaks, hard-sync slope breaks,
+/// piecewise-linear custom shapes). `t` is in 0..1; `dt` is the positive phase
+/// increment, at most 0.5. Invalid / non-finite inputs yield `0.0`, matching
+/// [`polyblep`].
 #[inline]
-fn polyblamp(t: f32, dt: f32) -> f32 {
-    if dt <= 0.0 {
+#[must_use]
+pub fn polyblamp(t: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 || !t.is_finite() {
         return 0.0;
     }
+    let dt = dt.min(0.5);
     let n = if t < dt {
         1.0 - t / dt
     } else if t > 1.0 - dt {

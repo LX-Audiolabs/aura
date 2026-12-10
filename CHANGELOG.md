@@ -7,6 +7,11 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Exported `aura_dsp::oscillator::polyblamp` (slope residual) next to `polyblep`,
+  with the same finite/`dt` guards so plugins can AA custom ramps and sync breaks.
+
 ## [0.17.1] - 2026-12-10
 
 ### Migration from 0.17.0
