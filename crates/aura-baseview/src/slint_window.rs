@@ -1150,9 +1150,11 @@ where
                     baseview::MouseEvent::WheelScrolled { delta, .. } => {
                         // baseview has no position on WheelScrolled; same as
                         // ButtonPressed/Released — use last CursorMoved.
+                        let s = self.last_applied_scale.get().max(0.001);
                         let (delta_x, delta_y) = match delta {
                             baseview::ScrollDelta::Lines { x, y } => (x * 20.0, y * 20.0),
-                            baseview::ScrollDelta::Pixels { x, y } => (x, y),
+                            // Physical pixels from the OS; Slint wants logical.
+                            baseview::ScrollDelta::Pixels { x, y } => (x / s, y / s),
                         };
                         WindowEvent::PointerScrolled {
                             position: *self.last_cursor_pos.borrow(),
@@ -1160,6 +1162,7 @@ where
                             delta_y,
                         }
                     }
+                    baseview::MouseEvent::CursorLeft => WindowEvent::PointerExited,
                     _ => return EventStatus::Ignored,
                 };
 

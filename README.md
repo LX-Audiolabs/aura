@@ -11,7 +11,7 @@ CLAP-first plugin framework for **LX Audiolabs**.\
 Runtime + formats + build + CLI live here.
 
 Published API baseline: **0.17.0** ([crates.io](https://crates.io/crates/lx-aura/0.17.0)).
-Repository workspace is **0.17.0** — see `[0.17.0]` in
+Repository workspace is **0.17.1** — see `[0.17.1]` in
 [CHANGELOG.md](CHANGELOG.md). Versioned API:
 [docs.rs/lx-aura/0.17.0](https://docs.rs/lx-aura/0.17.0/aura/).
 Quickstart and smoke examples follow the checkout.
@@ -194,7 +194,7 @@ cargo aura doctor
 version string does not prove its source commit; record the installation revision
 when updating the fork. The pin above is a tooling baseline, not an automatic
 update policy. Reinstall `cargo-aura` from this checkout if an older installed
-CLI does not have the command. Published crates.io baseline and checkout are 0.17.0.
+CLI does not have the command. Published crates.io baseline is 0.17.0; checkout is 0.17.1.
 
 ### Build / test the framework
 

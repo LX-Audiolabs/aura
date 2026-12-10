@@ -7,12 +7,23 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.1] - 2026-12-10
+
+### Migration from 0.17.0
+
+- No API or state change. Update `lx-aura` / `lx-aura-*` together from
+  `0.17.0` to `0.17.1`.
+
 ### Fixed
 
 - Wheel events used position `(0, 0)` instead of the last cursor position.
   Scroll hit-testing (Flickable, ListView, overlays) was dead except at the
   top-left. `baseview` has no wheel coordinates; AURA already tracks the
   cursor for clicks — wheel now uses that too.
+- `CursorLeft` was ignored, so Slint never got `PointerExited`. Hover
+  (highlights, tooltips) stuck after the cursor left the plugin window.
+- Pixel wheel deltas were forwarded as physical pixels. Slint wants logical
+  pixels; HiDPI (macOS trackpad) scrolled too fast. Divide by content scale.
 
 ## [0.17.0] - 2026-12-08
 
@@ -817,7 +828,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...HEAD
+[0.17.1]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/LX-Audiolabs/aura/compare/v0.15.0...v0.16.0

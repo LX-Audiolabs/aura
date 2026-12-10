@@ -1,7 +1,7 @@
 # CLAP Guide for AURA
 
 Published API baseline: **AURA 0.17.0** (crates.io).
-Repository workspace: **0.17.0**; notes under `[0.17.0]` in
+Repository workspace: **0.17.1**; notes under `[0.17.1]` in
 [CHANGELOG.md](CHANGELOG.md). Published baseline checked **2026-12-08**.
 0.16.0 candidate verification is recorded in
 [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
