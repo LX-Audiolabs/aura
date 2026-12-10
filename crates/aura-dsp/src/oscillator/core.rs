@@ -144,6 +144,67 @@ fn polyblamp4_residual(u: f64) -> f64 {
     a5 / 40.0 - a4 / 12.0 + a2 / 3.0 - a / 2.0 + 7.0 / 30.0
 }
 
+/// Four-point `PolyBLEP` residual for a unit step jump.
+///
+/// Analytic derivative (w.r.t. sample distance `u`) of the DAFx-16 Table 1
+/// BLAMP residual used by [`polyblamp4`]. Same phase fold / edge convention:
+///
+/// - **Time base:** `t` phase cycles on \[0, 1\); `dt` cycles/sample;
+///   `u = d / dt` with `d` signed offset to the wrap at 0, folded (−0.5, 0.5].
+/// - **Fractional edge:** wrap at `t = 0`; other edges via
+///   `polyblep4((t - edge).rem_euclid(1.0), dt)`.
+/// - **Jump normalization:** residual for a **unit amplitude step** (+1 past
+///   the edge). Limits: `R(0+) = -1/2`, `R(0-) = +1/2` so the residual itself
+///   jumps by −1 and cancels a naive unit step when added as
+///   `naive + step_height * polyblep4(...)` (e.g. bipolar saw height −2 →
+///   scale by −2). Unlike 2-point [`polyblep`], this is not pre-scaled for a
+///   specific waveform height.
+/// - **Delay / alignment:** feed-forward from phase, ±2 samples, no delay line
+///   (same non-causal support story as [`polyblamp4`]).
+/// - **`dt` clamp:** 0.25 so ±2-sample lobes stay within half a cycle.
+///
+/// Built-in [`Oscillator`] saw/square/pulse stay on 2-point [`polyblep`].
+/// Invalid / non-finite inputs yield `0.0`.
+#[inline]
+#[must_use]
+pub fn polyblep4(t: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 || !t.is_finite() {
+        return 0.0;
+    }
+    let dt = dt.min(0.25);
+    let mut d = t.rem_euclid(1.0);
+    if d > 0.5 {
+        d -= 1.0;
+    }
+    let u = f64::from(d / dt);
+    polyblep4_residual(u) as f32
+}
+
+/// Odd unit residual of 4-point PolyBLEP in sample units (`u` past the step).
+/// Derivative of [`polyblamp4_residual`]; zero for `|u| >= 2` and at `u = 0`
+/// (exact 0 by convention; one-sided limits are ±1/2).
+#[inline]
+fn polyblep4_residual(u: f64) -> f64 {
+    if u == 0.0 || !u.is_finite() {
+        return 0.0;
+    }
+    let a = u.abs();
+    if a >= 2.0 {
+        return 0.0;
+    }
+    let sign = if u > 0.0 { 1.0 } else { -1.0 };
+    let d_da = if a >= 1.0 {
+        let x = 2.0 - a;
+        -(x * x * x * x) / 24.0
+    } else {
+        let a2 = a * a;
+        let a3 = a2 * a;
+        let a4 = a2 * a2;
+        a4 / 8.0 - a3 / 3.0 + (2.0 / 3.0) * a - 0.5
+    };
+    d_da * sign
+}
+
 /// Audio oscillator with band-limited waveform generation.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Oscillator {

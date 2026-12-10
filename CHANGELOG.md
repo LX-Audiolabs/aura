@@ -9,9 +9,9 @@ Versioning: [SemVer](https://semver.org/).
 
 ### Added
 
-- `aura_dsp::oscillator::polyblamp4`: 4-point PolyBLAMP residual (Esqueda /
-  Välimäki / Bilbao DAFx-16) next to 2-point `polyblamp`. Free kernel only;
-  built-in triangle stays on 2-point.
+- `aura_dsp::oscillator::polyblamp4` / `polyblep4`: 4-point PolyBLAMP / PolyBLEP
+  residuals (Esqueda / Välimäki / Bilbao DAFx-16 Table 1; BLEP = d/du BLAMP).
+  Free kernels only; built-in oscillator waveforms stay on 2-point.
 
 ## [0.17.2] - 2026-12-10
 
