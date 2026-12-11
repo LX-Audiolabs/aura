@@ -19,7 +19,7 @@ use aura_dsp::oscillator::{Oscillator, Waveform, polyblamp, polyblamp4, polyblep
 use aura_dsp::tuning;
 use aura_dsp::wavetable::{MorphWavetable, Wavetable, WavetableOscillator};
 
-/// Public PolyBLAMP kernel: slope residual at wraps, zero mid-cycle, finite guards.
+/// Public `PolyBLAMP` kernel: slope residual at wraps, zero mid-cycle, finite guards.
 #[test]
 fn polyblamp_public_contract() {
     let dt = 0.01_f32;
@@ -40,7 +40,7 @@ fn polyblamp_public_contract() {
     }
 }
 
-/// 4-point PolyBLAMP (Esqueda/Välimäki/Bilbao DAFx-16 Table 1): unit slope-jump
+/// 4-point `PolyBLAMP` (Esqueda/Välimäki/Bilbao DAFx-16 Table 1): unit slope-jump
 /// residual scaled by `dt`, ±2-sample support around phase wrap, finite guards.
 #[test]
 fn polyblamp4_public_contract() {
@@ -72,7 +72,7 @@ fn polyblamp4_public_contract() {
     }
 }
 
-/// 4-point PolyBLEP: derivative of DAFx-16 Table 1 BLAMP residual (unit step).
+/// 4-point `PolyBLEP`: derivative of DAFx-16 Table 1 `BLAMP` residual (unit step).
 /// Odd in sample distance, ±2-sample support, finite guards. Oscillator stays 2-pt.
 #[test]
 fn polyblep4_public_contract() {

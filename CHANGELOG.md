@@ -7,12 +7,6 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- `aura_dsp::oscillator::polyblamp4` / `polyblep4`: 4-point PolyBLAMP / PolyBLEP
-  residuals (Esqueda / Välimäki / Bilbao DAFx-16 Table 1; BLEP = d/du BLAMP).
-  Free kernels only; built-in oscillator waveforms stay on 2-point.
-
 ## [0.17.2] - 2026-12-10
 
 ### Migration from 0.17.1
@@ -24,6 +18,9 @@ Versioning: [SemVer](https://semver.org/).
 
 - Exported `aura_dsp::oscillator::polyblamp` (slope residual) next to `polyblep`,
   with the same finite/`dt` guards so plugins can AA custom ramps and sync breaks.
+- `aura_dsp::oscillator::polyblamp4` / `polyblep4`: 4-point PolyBLAMP / PolyBLEP
+  residuals (Esqueda / Välimäki / Bilbao DAFx-16 Table 1; BLEP = d/du BLAMP).
+  Free kernels only; built-in oscillator waveforms stay on 2-point.
 
 ## [0.17.1] - 2026-12-10
 

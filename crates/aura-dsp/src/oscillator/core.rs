@@ -1,4 +1,4 @@
-//! Core oscillator: [`Waveform`], [`Oscillator`], and PolyBLEP / PolyBLAMP kernels.
+//! Core oscillator: [`Waveform`], [`Oscillator`], and `PolyBLEP` / `PolyBLAMP` kernels.
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -126,7 +126,7 @@ pub fn polyblamp4(t: f32, dt: f32) -> f32 {
     (f64::from(dt) * polyblamp4_residual(u)) as f32
 }
 
-/// Even unit residual of 4-point PolyBLAMP in sample units (`u` = samples past
+/// Even unit residual of 4-point `PolyBLAMP` in sample units (`u` = samples past
 /// the slope discontinuity). DAFx-16 Table 1; zero for `|u| >= 2`.
 #[inline]
 fn polyblamp4_residual(u: f64) -> f64 {
@@ -180,7 +180,7 @@ pub fn polyblep4(t: f32, dt: f32) -> f32 {
     polyblep4_residual(u) as f32
 }
 
-/// Odd unit residual of 4-point PolyBLEP in sample units (`u` past the step).
+/// Odd unit residual of 4-point `PolyBLEP` in sample units (`u` past the step).
 /// Derivative of [`polyblamp4_residual`]; zero for `|u| >= 2` and at `u = 0`
 /// (exact 0 by convention; one-sided limits are ±1/2).
 #[inline]
