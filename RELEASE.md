@@ -242,6 +242,21 @@ Known non-blockers: `cargo audit` 6 transitive advisories (`pulldown-cmark`,
 because `tools/aura-docs` uses `default-features = false` on a workspace dep.
 CLAP validator and DAW host matrices were not rerun for this patch.
 
+## 0.17.2 publication (2026-12-11)
+
+`cargo publish --workspace --locked` completed from release commit
+`6a5b7dd`. All 13 publishable crates are available as 0.17.2 and not yanked
+(`lx-aura` crates.io API). The annotated `v0.17.2` tag identifies that packaged
+commit. Follow-up documentation (this section, README / CLAP-GUIDE published
+baseline) lives on later commits and must not move the tag.
+
+Workspace checks for 0.17.2 (Windows): `cargo fmt --all -- --check`,
+`cargo build --workspace --locked`, `cargo test --workspace --locked` (0 failed),
+`cargo test --workspace --locked --doc`, `cargo test --locked -p aura-docs`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`,
+`cargo publish --workspace --dry-run --locked` then real publish EXIT 0.
+CLAP validator and DAW host matrices were not rerun for this patch.
+
 ## Publish and verify
 
 - [ ] Confirm the release commit contains the intended code, docs, migration
