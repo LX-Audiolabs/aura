@@ -10,7 +10,7 @@
 CLAP-first plugin framework for **LX Audiolabs**.\
 Runtime + formats + build + CLI live here.
 
-Published API baseline: **0.17.1** ([crates.io](https://crates.io/crates/lx-aura/0.17.1)).
+Published API baseline: **0.17.2** ([crates.io](https://crates.io/crates/lx-aura/0.17.1)).
 See `[0.17.1]` in [CHANGELOG.md](CHANGELOG.md). Versioned API:
 [docs.rs/lx-aura/0.17.1](https://docs.rs/lx-aura/0.17.1/aura/).
 Quickstart and smoke examples follow the checkout.
@@ -19,7 +19,7 @@ recorded in [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 | | |
 |--|--|
-| **Status** | **0.17.1 published** (wgpu default, dual GL ship path, native Linux VST3); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
+| **Status** | **0.17.2 published** (wgpu default, dual GL ship path, native Linux VST3); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
 | **Dependency** | `lx-aura` / `lx-aura-*` published to crates.io; `aura-host` / `aura-hot` / examples path-only (`publish = false`) |
 | **License** | [GPL-3.0-or-later](./LICENSE) |
 | **Rust** | 1.95+ MSRV (stable channel in `rust-toolchain.toml`), edition 2024 |
