@@ -1,4 +1,4 @@
-//! Core oscillator: [`Waveform`], [`Oscillator`], and the [`polyblep`] kernel.
+//! Core oscillator: [`Waveform`], [`Oscillator`], and `PolyBLEP` / `PolyBLAMP` kernels.
 
 use serde::{Deserialize, Serialize};
 use tracing::debug;
@@ -62,12 +62,19 @@ pub fn polyblep(t: f32, dt: f32) -> f32 {
     }
 }
 
-/// Integral of the BLEP residual, used at triangle slope discontinuities.
+/// Two-point `PolyBLAMP` residual (integral of BLEP) for unit-phase slope jumps.
+///
+/// Use at derivative discontinuities (triangle peaks, hard-sync slope breaks,
+/// piecewise-linear custom shapes). `t` is in 0..1; `dt` is the positive phase
+/// increment, at most 0.5. Invalid / non-finite inputs yield `0.0`, matching
+/// [`polyblep`].
 #[inline]
-fn polyblamp(t: f32, dt: f32) -> f32 {
-    if dt <= 0.0 {
+#[must_use]
+pub fn polyblamp(t: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 || !t.is_finite() {
         return 0.0;
     }
+    let dt = dt.min(0.5);
     let n = if t < dt {
         1.0 - t / dt
     } else if t > 1.0 - dt {
@@ -76,6 +83,126 @@ fn polyblamp(t: f32, dt: f32) -> f32 {
         return 0.0;
     };
     dt * n * n * n / 3.0
+}
+
+/// Four-point `PolyBLAMP` residual for a unit slope jump (per phase cycle).
+///
+/// Polynomials: Esqueda, Välimäki & Bilbao, DAFx-16 Table 1 (unit slope-jump
+/// BLAMP residual in sample units). Same phase API as [`polyblamp`]:
+///
+/// - **Time base:** `t` is phase in cycles on \[0, 1\); `dt` is the positive
+///   phase increment per sample (cycles/sample). Sample distance from the
+///   edge is `u = d / dt` with `d` the signed phase offset to the wrap at 0,
+///   folded into (−0.5, 0.5].
+/// - **Fractional edge:** discontinuity is the unit-phase wrap (`t = 0`). For
+///   an edge at `edge`, call `polyblamp4((t - edge).rem_euclid(1.0), dt)`.
+/// - **Jump normalization:** return value is the residual for a **unit slope
+///   jump per phase cycle**. Multiply by the signed derivative jump
+///   (Δslope in amplitude per cycle). If the jump is already in
+///   amplitude/sample, use `jump_per_sample * residual` with
+///   `polyblamp4(t, dt) / dt` (when `dt > 0`), or scale accordingly.
+/// - **Delay / alignment:** pure feed-forward from phase. Support is ±2
+///   samples around the edge (`|u| < 2`); no delay line. The shape is
+///   non-causal in sample time (looks 2 samples ahead of the naive edge)
+///   but needs only the current phase, matching 2-point [`polyblamp`].
+/// - **`dt` clamp:** `dt` is limited to 0.25 so the ±2-sample lobes stay
+///   within half a cycle and do not self-overlap at the opposite wrap.
+///
+/// [`Oscillator`] triangle stays on 2-point [`polyblamp`]; this kernel is for
+/// plugin / MOSAIC A/B use. Invalid / non-finite inputs yield `0.0`.
+#[inline]
+#[must_use]
+pub fn polyblamp4(t: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 || !t.is_finite() {
+        return 0.0;
+    }
+    let dt = dt.min(0.25);
+    // Signed phase offset to wrap at 0, folded into (-0.5, 0.5].
+    let mut d = t.rem_euclid(1.0);
+    if d > 0.5 {
+        d -= 1.0;
+    }
+    let u = f64::from(d / dt);
+    (f64::from(dt) * polyblamp4_residual(u)) as f32
+}
+
+/// Even unit residual of 4-point `PolyBLAMP` in sample units (`u` = samples past
+/// the slope discontinuity). DAFx-16 Table 1; zero for `|u| >= 2`.
+#[inline]
+fn polyblamp4_residual(u: f64) -> f64 {
+    let a = u.abs();
+    if a >= 2.0 {
+        return 0.0;
+    }
+    if a >= 1.0 {
+        let x = 2.0 - a;
+        return x * x * x * x * x / 120.0;
+    }
+    let a2 = a * a;
+    let a4 = a2 * a2;
+    let a5 = a4 * a;
+    a5 / 40.0 - a4 / 12.0 + a2 / 3.0 - a / 2.0 + 7.0 / 30.0
+}
+
+/// Four-point `PolyBLEP` residual for a unit step jump.
+///
+/// Analytic derivative (w.r.t. sample distance `u`) of the DAFx-16 Table 1
+/// BLAMP residual used by [`polyblamp4`]. Same phase fold / edge convention:
+///
+/// - **Time base:** `t` phase cycles on \[0, 1\); `dt` cycles/sample;
+///   `u = d / dt` with `d` signed offset to the wrap at 0, folded (−0.5, 0.5].
+/// - **Fractional edge:** wrap at `t = 0`; other edges via
+///   `polyblep4((t - edge).rem_euclid(1.0), dt)`.
+/// - **Jump normalization:** residual for a **unit amplitude step** (+1 past
+///   the edge). Limits: `R(0+) = -1/2`, `R(0-) = +1/2` so the residual itself
+///   jumps by −1 and cancels a naive unit step when added as
+///   `naive + step_height * polyblep4(...)` (e.g. bipolar saw height −2 →
+///   scale by −2). Unlike 2-point [`polyblep`], this is not pre-scaled for a
+///   specific waveform height.
+/// - **Delay / alignment:** feed-forward from phase, ±2 samples, no delay line
+///   (same non-causal support story as [`polyblamp4`]).
+/// - **`dt` clamp:** 0.25 so ±2-sample lobes stay within half a cycle.
+///
+/// Built-in [`Oscillator`] saw/square/pulse stay on 2-point [`polyblep`].
+/// Invalid / non-finite inputs yield `0.0`.
+#[inline]
+#[must_use]
+pub fn polyblep4(t: f32, dt: f32) -> f32 {
+    if !dt.is_finite() || dt <= 0.0 || !t.is_finite() {
+        return 0.0;
+    }
+    let dt = dt.min(0.25);
+    let mut d = t.rem_euclid(1.0);
+    if d > 0.5 {
+        d -= 1.0;
+    }
+    let u = f64::from(d / dt);
+    polyblep4_residual(u) as f32
+}
+
+/// Odd unit residual of 4-point `PolyBLEP` in sample units (`u` past the step).
+/// Derivative of [`polyblamp4_residual`]; zero for `|u| >= 2` and at `u = 0`
+/// (exact 0 by convention; one-sided limits are ±1/2).
+#[inline]
+fn polyblep4_residual(u: f64) -> f64 {
+    if u == 0.0 || !u.is_finite() {
+        return 0.0;
+    }
+    let a = u.abs();
+    if a >= 2.0 {
+        return 0.0;
+    }
+    let sign = if u > 0.0 { 1.0 } else { -1.0 };
+    let d_da = if a >= 1.0 {
+        let x = 2.0 - a;
+        -(x * x * x * x) / 24.0
+    } else {
+        let a2 = a * a;
+        let a3 = a2 * a;
+        let a4 = a2 * a2;
+        a4 / 8.0 - a3 / 3.0 + (2.0 / 3.0) * a - 0.5
+    };
+    d_da * sign
 }
 
 /// Audio oscillator with band-limited waveform generation.

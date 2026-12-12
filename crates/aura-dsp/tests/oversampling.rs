@@ -543,7 +543,7 @@ fn f32_block_primitives_do_not_allocate_or_deallocate() {
         delay::DelayLine,
         dsp_util::mix_add,
         filter::{BiquadFilter, FilterType},
-        fx::{Biquad, FtzDazGuard},
+        fx::Biquad,
     };
     let mut b = BiquadFilter::new(FilterType::LowPass, 48000.0, 1000.0, 0.707).unwrap();
     let mut fx = Biquad::new();
@@ -557,7 +557,6 @@ fn f32_block_primitives_do_not_allocate_or_deallocate() {
     let mut output = [0.0; 257];
     ALLOCATOR_EVENTS.with(|e| e.set(Some(0)));
     {
-        let _denormals = FtzDazGuard::new();
         mix_add(&mut output, &input, 0.5);
         b.process_buffer(&mut output);
         fx.process_buffer(&mut output);

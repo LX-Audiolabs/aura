@@ -7,6 +7,73 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.17.2] - 2026-12-10
+
+### Migration from 0.17.1
+
+- Additive DSP API only. No state or param-ID change. Update `lx-aura` /
+  `lx-aura-*` together from `0.17.1` to `0.17.2`.
+
+### Added
+
+- Exported `aura_dsp::oscillator::polyblamp` (slope residual) next to `polyblep`,
+  with the same finite/`dt` guards so plugins can AA custom ramps and sync breaks.
+- `aura_dsp::oscillator::polyblamp4` / `polyblep4`: 4-point PolyBLAMP / PolyBLEP
+  residuals (Esqueda / Välimäki / Bilbao DAFx-16 Table 1; BLEP = d/du BLAMP).
+  Free kernels only; built-in oscillator waveforms stay on 2-point.
+
+## [0.17.1] - 2026-12-10
+
+### Migration from 0.17.0
+
+- No API or state change. Update `lx-aura` / `lx-aura-*` together from
+  `0.17.0` to `0.17.1`.
+
+### Changed
+
+- `FtzDazGuard` writes MXCSR with `stmxcsr`/`ldmxcsr` instead of deprecated
+  `_mm_setcsr`. Hardware FTZ+DAZ stays on at the x86_64 callback edge so
+  decaying IIR cannot stall the audio thread. rustc still documents changing
+  the DAZ bit around ordinary Rust FP as immediate UB; AURA accepts that as
+  the same host-callback hole as JUCE `ScopedNoDenormals`. The CSR sequence
+  does **not** define `PluginLogic::process`. Incoming rounding/masks are
+  preserved (`old | 0x8040`). Drop restores the captured MXCSR, including on
+  panic. Tests no longer mutate MXCSR from ordinary Rust.
+
+### Fixed
+
+- Wheel events used position `(0, 0)` instead of the last cursor position.
+  Scroll hit-testing (Flickable, ListView, overlays) was dead except at the
+  top-left. `baseview` has no wheel coordinates; AURA already tracks the
+  cursor for clicks — wheel now uses that too.
+- `CursorLeft` was ignored, so Slint never got `PointerExited`. Hover
+  (highlights, tooltips) stuck after the cursor left the plugin window.
+- Pixel wheel deltas were forwarded as physical pixels. Slint wants logical
+  pixels; HiDPI (macOS trackpad) scrolled too fast. Divide by content scale.
+
+## [0.17.0] - 2026-12-08
+
+### Migration from 0.16.x
+
+- Update `lx-aura` / `lx-aura-*` together from `0.16` to `0.17`.
+- `#[param]` no longer sets `ParamFlags::CHUNKED` by default. Sample-accurate
+  `PARAM_VALUE` splits need `#[param(chunk = true)]` (bypass, sequencer on).
+- `PARAM_MOD` never splits. Last mono amount applies at block start, even on
+  a CHUNKED param.
+- `aura-core` helpers `is_split_event`, `split_points`, `split_points_into`,
+  `apply_non_chunked`, and `apply_at_time` take `&ChunkedIds` instead of
+  `&[ParamInfo]`. `PluginLogic` is unchanged. Plugin authors on the umbrella
+  crate do not change process code.
+
+### Changed
+
+- CLAP process splitting is opt-in. `ParamFlags::CHUNKED` defaults off
+  (`#[param(chunk = true)]` to enable). `PARAM_MOD` never splits; last
+  mono amount applies at block start. `PARAM_VALUE` on a CHUNKED param
+  still splits sample-accurately. CHUNKED id lookup is O(1).
+  Hosts that flood `PARAM_MOD` (Bitwig) no longer 1-sample-chunk
+  `process()`. Opt in for edges (bypass, sequencer on).
+
 ## [0.16.1] - 2026-12-05
 
 ### Changed
@@ -787,7 +854,10 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.2...HEAD
+[0.17.2]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...v0.17.2
+[0.17.1]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...v0.17.1
+[0.17.0]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...v0.17.0
 [0.16.1]: https://github.com/LX-Audiolabs/aura/compare/v0.16.0...v0.16.1
 [0.16.0]: https://github.com/LX-Audiolabs/aura/compare/v0.15.0...v0.16.0
 [0.15.0]: https://github.com/LX-Audiolabs/aura/compare/v0.14.7...v0.15.0

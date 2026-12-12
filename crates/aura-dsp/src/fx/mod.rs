@@ -1188,10 +1188,11 @@ impl MsBandLimiter {
 }
 
 // =============================================================================
-// CPU floating-point helper: set FTZ/DAZ inside a block, restore MXCSR on exit.
+// CPU helper: OR FTZ/DAZ into MXCSR for a block, restore on exit.
+// rustc UB around ordinary process() FP — accepted host-callback hole.
 // =============================================================================
 
-/// Callback-scoped floating-point environment guard shared with format wrappers.
+/// Callback-scoped FTZ/DAZ guard shared with format wrappers. See the type docs.
 pub use aura_core::process::FtzDazGuard;
 
 #[cfg(test)]

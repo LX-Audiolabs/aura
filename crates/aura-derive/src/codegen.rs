@@ -535,16 +535,15 @@ pub(crate) fn gen_param_info_literal(f: &ParamField) -> Option<TokenStream2> {
     };
 
     // The explicit-flags path lets a plugin pass `flags = "hidden |
-    // bypass"` to override AUTOMATABLE; OR in CHUNKED on the default
-    // path (and on the explicit path unless the plugin opted out via
-    // `chunk = false`) so the wrapper-side chunker treats every param
-    // as a split point by default.
+    // bypass"` to override AUTOMATABLE. CHUNKED is opt-in
+    // (`#[param(chunk = true)]`) so Bitwig-style dense PARAM_MOD does
+    // not 1-sample-split every process() by default.
     let base_flags = if let Some(fl) = &a.flags {
         parse_flags_tokens(fl)
     } else {
         quote! { ::aura::params::ParamFlags::AUTOMATABLE }
     };
-    let flags = if a.chunk.unwrap_or(true) {
+    let flags = if a.chunk.unwrap_or(false) {
         quote! { (#base_flags).union(::aura::params::ParamFlags::CHUNKED) }
     } else {
         base_flags

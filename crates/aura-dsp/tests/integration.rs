@@ -15,9 +15,101 @@ use aura_dsp::envelope::{Adsr, EnvelopeSegment, MultiStageEnvelope};
 use aura_dsp::filter::{BiquadFilter, FilterType, StateVariableFilter};
 use aura_dsp::modulation::{FmModulator, Lfo, LfoShape, RingModulator};
 use aura_dsp::noise::{NoiseGenerator, NoiseType};
-use aura_dsp::oscillator::{Oscillator, Waveform};
+use aura_dsp::oscillator::{Oscillator, Waveform, polyblamp, polyblamp4, polyblep, polyblep4};
 use aura_dsp::tuning;
 use aura_dsp::wavetable::{MorphWavetable, Wavetable, WavetableOscillator};
+
+/// Public `PolyBLAMP` kernel: slope residual at wraps, zero mid-cycle, finite guards.
+#[test]
+fn polyblamp_public_contract() {
+    let dt = 0.01_f32;
+    assert!((polyblamp(0.5, dt) - 0.0).abs() < f32::EPSILON);
+    assert!(polyblamp(0.001, dt) > 0.0);
+    assert!(polyblamp(0.999, dt) > 0.0);
+    // Same invalid inputs as polyblep → 0 residual.
+    for (t, d) in [
+        (f32::NAN, dt),
+        (0.0, f32::NAN),
+        (0.0, 0.0),
+        (0.0, -0.1),
+        (f32::INFINITY, dt),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(polyblamp(t, d), 0.0);
+        assert_eq!(polyblep(t, d), 0.0);
+    }
+}
+
+/// 4-point `PolyBLAMP` (Esqueda/Välimäki/Bilbao DAFx-16 Table 1): unit slope-jump
+/// residual scaled by `dt`, ±2-sample support around phase wrap, finite guards.
+#[test]
+fn polyblamp4_public_contract() {
+    let dt = 0.01_f32;
+    // Mid-cycle: outside ±2 samples → 0.
+    assert!((polyblamp4(0.5, dt) - 0.0).abs() < f32::EPSILON);
+    // On the discontinuity (t=0): residual(0)=7/30, scale by dt.
+    let on_edge = polyblamp4(0.0, dt);
+    assert!((on_edge - dt * 7.0 / 30.0).abs() < 1e-6);
+    // Symmetric before/after wrap for unit residual (even in sample distance).
+    let after = polyblamp4(0.5 * dt, dt);
+    let before = polyblamp4(1.0 - 0.5 * dt, dt);
+    assert!((after - before).abs() < 1e-6);
+    assert!(after > 0.0);
+    // Joint at |u|=1: residual = 1/120, continuous across inner/outer lobe.
+    let joint = polyblamp4(dt, dt);
+    assert!((joint - dt / 120.0).abs() < 1e-6);
+    // Outer lobe dies at |u|=2.
+    assert!((polyblamp4(2.0 * dt, dt) - 0.0).abs() < 1e-6);
+    for (t, d) in [
+        (f32::NAN, dt),
+        (0.0, f32::NAN),
+        (0.0, 0.0),
+        (0.0, -0.1),
+        (f32::INFINITY, dt),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(polyblamp4(t, d), 0.0);
+    }
+}
+
+/// 4-point `PolyBLEP`: derivative of DAFx-16 Table 1 `BLAMP` residual (unit step).
+/// Odd in sample distance, ±2-sample support, finite guards. Oscillator stays 2-pt.
+#[test]
+fn polyblep4_public_contract() {
+    let dt = 0.01_f32;
+    assert!((polyblep4(0.5, dt) - 0.0).abs() < f32::EPSILON);
+    // Limits at the wrap: R(0+) = -1/2, R(0-) = +1/2 (unit step residual).
+    let after = polyblep4(1e-6, dt);
+    let before = polyblep4(1.0 - 1e-6, dt);
+    assert!((after - (-0.5)).abs() < 1e-4);
+    assert!((before - 0.5).abs() < 1e-4);
+    // Odd about the wrap: R(+u) = -R(-u).
+    let pos = polyblep4(0.5 * dt, dt);
+    let neg = polyblep4(1.0 - 0.5 * dt, dt);
+    assert!((pos + neg).abs() < 1e-5);
+    // Joint |u|=1: R = -sign(u)/24.
+    assert!((polyblep4(dt, dt) - (-1.0 / 24.0)).abs() < 1e-5);
+    assert!((polyblep4(1.0 - dt, dt) - (1.0 / 24.0)).abs() < 1e-5);
+    // Dies at |u|=2.
+    assert!(polyblep4(2.0 * dt, dt).abs() < 1e-6);
+    // d(BLAMP residual)/du ≈ BLEP residual (sample units; BLAMP return is dt*B).
+    let u = 0.5_f64;
+    let eps = 1e-5_f64;
+    let blamp_fwd = f64::from(polyblamp4((u as f32 + eps as f32) * dt, dt)) / f64::from(dt);
+    let blamp_back = f64::from(polyblamp4((u as f32 - eps as f32) * dt, dt)) / f64::from(dt);
+    let d_blamp = (blamp_fwd - blamp_back) / (2.0 * eps);
+    assert!((d_blamp - f64::from(polyblep4(0.5 * dt, dt))).abs() < 1e-3);
+    for (t, d) in [
+        (f32::NAN, dt),
+        (0.0, f32::NAN),
+        (0.0, 0.0),
+        (0.0, -0.1),
+        (f32::INFINITY, dt),
+        (0.0, f32::INFINITY),
+    ] {
+        assert_eq!(polyblep4(t, d), 0.0);
+    }
+}
 
 /// Test that a 440 Hz sine wave has the correct period.
 ///

@@ -323,9 +323,7 @@ fn parse_args() -> Result<Args, String> {
             }
             "--no-watch" => watch = false,
             "--screenshot" => {
-                screenshot = Some(PathBuf::from(
-                    it.next().ok_or("--screenshot needs a path")?,
-                ));
+                screenshot = Some(PathBuf::from(it.next().ok_or("--screenshot needs a path")?));
             }
             "--component" => {
                 component = Some(it.next().ok_or("--component needs a name")?);

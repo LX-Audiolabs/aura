@@ -81,8 +81,9 @@ Different targets/block sizes/nonlinear callbacks need their own measurements.
   impulse peak, finite recovery and stateful callback ordering pass.
 - Counting allocator observes zero alloc/dealloc events across converter,
   biquad, DC, mix, delay-tap processing and reset/guard operations.
-- Actual CLAP callback test fails with FTZ/DAZ setup removed and passes restored;
-  separate core test verifies host MXCSR restoration. Guard is thread-bound.
+- Criterion numbers below set FTZ/DAZ once outside the measured loops. That is
+  empirical load evidence, not a rustc compiler-contract proof. Guard is
+  thread-bound. Tests must not mutate MXCSR from ordinary Rust.
 - Workspace build/tests, clippy all targets with `-D warnings`, format and
   whitespace checks pass. Existing ignored tests retain their normal status.
 
