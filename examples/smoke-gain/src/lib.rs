@@ -87,6 +87,13 @@ impl PluginLogic for SmokeGain {
 
     fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {}
 
+    fn web_device_panel() -> Option<WebDevicePanel> {
+        Some(WebDevicePanel {
+            uri: "/index.html",
+            width_at_176: 70,
+        })
+    }
+
     fn process(
         _state: &mut Self::DspState,
         params: &Self::Params,

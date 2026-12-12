@@ -3,15 +3,128 @@
 
 :root {
   --color-panel-background: hsl(197, 14%, 12%);
+  --page: var(--color-panel-background);
+  --label: #b9bda4;
+  --value: hsl(197, 9%, 54%);
+  --blue: hsl(189, 100%, 65%);
+  --knob: hsl(197, 11%, 17%);
+  --track: hsl(197, 15%, 84%);
+}
+
+* {
+  box-sizing: border-box;
 }
 
 html,
 body {
   margin: 0;
   padding: 0;
+  height: 100%;
   border: none;
   border-radius: 0;
   box-shadow: none;
   background: var(--color-panel-background);
   font-family: Rubik, system-ui, sans-serif;
+  user-select: none;
+  -webkit-user-select: none;
+  overflow: hidden;
+}
+
+#stage {
+  display: block;
+}
+
+.card {
+  position: relative;
+  display: flex;
+  height: 176px;
+  padding: 8px 4px;
+  gap: 16px;
+  margin: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--color-panel-background);
+}
+
+.group {
+  display: flex;
+  gap: 10px;
+}
+
+.column {
+  display: grid;
+  grid-template-rows: repeat(3, 50px);
+  row-gap: 3px;
+}
+
+.column.rows-2 {
+  grid-template-rows: repeat(2, 50px);
+  align-content: center;
+  row-gap: 12px;
+}
+
+.column.large {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding-top: 15px;
+}
+
+.column.stack {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+
+.cell {
+  display: grid;
+  justify-items: center;
+  align-items: end;
+}
+
+.control {
+  position: relative;
+  min-width: 28px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.control svg.knob {
+  display: block;
+  overflow: visible;
+}
+
+.control .label,
+.control .readout {
+  font-size: 8px;
+  line-height: 10px;
+  height: 10px;
+  white-space: nowrap;
+  color: var(--label);
+}
+
+.control .readout {
+  position: absolute;
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.control.active .readout {
+  opacity: 1;
+}
+
+.control.active .label {
+  visibility: hidden;
 }
