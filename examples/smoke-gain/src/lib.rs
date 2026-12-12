@@ -35,7 +35,13 @@ pub struct GainParams {
     pub gain: FloatParam,
     #[param(id = 2, name = "Bypass", default = false, flags = "bypass")]
     pub bypass: BoolParam,
-    #[param(id = 3, name = "Peak", range = "linear(0, 1)", default = 0.0, flags = "readonly")]
+    #[param(
+        id = 3,
+        name = "Peak",
+        range = "linear(0, 1)",
+        default = 0.0,
+        flags = "readonly"
+    )]
     pub peak: FloatParam,
 }
 
