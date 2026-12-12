@@ -488,7 +488,7 @@ pub(crate) struct Instance<L: PluginLogic> {
     /// Host render mode (`clap.render`) → `ProcessContext.process_mode`.
     /// Atomic: `render_set` is main-thread and can overlap `process`.
     process_mode: AtomicU8,
-    /// Set in `plugin_init`; `get_extension` reads this instead of the editor cell.
+    /// Slint editor present (`plugin_init`). Not web panel — see `has_web_panel`.
     has_editor: AtomicBool,
     /// wasm32 + `web_device_panel()` opt-in; claims webview GUI without Slint editor.
     has_web_panel: AtomicBool,
@@ -724,9 +724,8 @@ unsafe extern "C" fn plugin_init<L: PluginLogic>(plugin: *const clap_plugin) -> 
     inst.editor = L::editor(Arc::clone(&inst.params));
     let web = wants_web_panel::<L>();
     inst.has_web_panel.store(web, Ordering::Relaxed);
-    // Advertise clap.gui when Slint editor or wasm web panel is present.
-    inst.has_editor
-        .store(inst.editor.is_some() || web, Ordering::Relaxed);
+    // Slint only; GUI get_extension uses has_editor || has_web_panel.
+    inst.has_editor.store(inst.editor.is_some(), Ordering::Relaxed);
     true
 }
 
@@ -1896,10 +1895,12 @@ unsafe extern "C" fn plugin_get_extension<L: PluginLogic>(
         return preset_load::preset_load_ext::<L>() as *const _ as *const c_void;
     }
     if id == CLAP_EXT_GUI {
-        // No GUI extension when the plugin has neither Slint editor nor web panel.
-        let has_editor = unsafe { Instance::<L>::from_plugin(plugin) }
-            .is_some_and(|inst| inst.has_editor.load(Ordering::Relaxed));
-        if has_editor {
+        // Slint editor or wasm web panel — keep has_editor = Slint only.
+        let has_gui = unsafe { Instance::<L>::from_plugin(plugin) }.is_some_and(|inst| {
+            inst.has_editor.load(Ordering::Relaxed)
+                || inst.has_web_panel.load(Ordering::Relaxed)
+        });
+        if has_gui {
             return gui_ext::<L>() as *const _ as *const c_void;
         }
         return ptr::null();
@@ -3229,17 +3230,18 @@ unsafe extern "C" fn webview_receive<L: PluginLogic>(
     if !inst.has_web_panel.load(Ordering::Relaxed) || buffer.is_null() {
         return false;
     }
-    let host_webview = host_extension_ptr(inst.host, CLAP_EXT_WEBVIEW);
-    if host_webview.is_null() {
-        return false;
-    }
-    let host_webview = unsafe { &*(host_webview as *const clap_host_webview) };
     let bytes = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), size as usize) };
     let applied = webclap_panel::apply_page_bytes(bytes, &*inst.params, &inst.param_events);
     match applied {
         webclap_panel::PageApply::BadFrame => false,
         webclap_panel::PageApply::UnknownParam => true,
+        // Poll needs host clap.webview.send; BEGIN/SET/END/HOVER apply without it.
         webclap_panel::PageApply::Poll => {
+            let host_webview = host_extension_ptr(inst.host, CLAP_EXT_WEBVIEW);
+            if host_webview.is_null() {
+                return false;
+            }
+            let host_webview = unsafe { &*(host_webview as *const clap_host_webview) };
             let values = webclap_panel::collect_status_values(&*inst.params);
             let mut out = Vec::new();
             aura_webclap::encode_status(&values, &mut out);

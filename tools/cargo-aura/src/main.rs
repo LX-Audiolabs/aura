@@ -1477,6 +1477,10 @@ fn pack_webclap_bundle(
             copy_replace(&src, &bundle.join(name))?;
         }
     } else {
+        eprintln!(
+            "warning: packing WebCLAP stub for `{display}` — no web/index.html; \
+             wasm may still advertise opendaw:device-panel if PluginLogic::web_device_panel() is set"
+        );
         fs::write(bundle.join("index.html"), webclap_stub_index_html(display))
             .map_err(|e| e.to_string())?;
     }

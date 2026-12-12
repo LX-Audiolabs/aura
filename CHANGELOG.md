@@ -40,6 +40,20 @@ Versioning: [SemVer](https://semver.org/).
 - CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32`. With
   `web_device_panel()` opt-in it claims webview instead; otherwise headless.
 
+### Fixed
+
+- WebCLAP `webview.receive`: host `clap.webview` required only for POLL
+  (`send`); BEGIN/SET/END/HOVER apply without it.
+- CLAP `has_editor` is Slint-only again; GUI/`clap.gui` gates use
+  `has_editor || has_web_panel`.
+
+### Warnings
+
+- **WebCLAP stub pack:** `cargo aura install --web` without `web/index.html`
+  still packs a headless stub while wasm can advertise
+  `opendaw:device-panel` if `web_device_panel()` is set. CLI prints a loud
+  warning; add `web/index.html` (+ kit) for a real panel.
+
 ## [0.17.2] - 2026-12-10
 
 ### Migration from 0.17.1
