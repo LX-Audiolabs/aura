@@ -11,7 +11,7 @@
   <div id="stage"></div>
   <script>
     AuraPanel.mount({
-      width: 70,
+      width: 120,
       params: {
         gain: {
           id: 1,
@@ -24,8 +24,26 @@
           unit: " dB",
           format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`,
         },
+        bypass: {
+          id: 2,
+          label: "Bypass",
+          kind: "bool",
+          default: 0,
+        },
+        peak: {
+          id: 3,
+          label: "Peak",
+          kind: "plain",
+          low: 0,
+          high: 1,
+          default: 0,
+        },
       },
-      layout: [{ large: "gain" }],
+      layout: [
+        { large: "gain" },
+        { choices: ["bypass"] },
+        { meters: ["peak"] },
+      ],
     });
   </script>
 </body>
