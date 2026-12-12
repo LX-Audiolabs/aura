@@ -66,15 +66,16 @@ Usage:
   cargo aura <command> [options]
 
 Commands:
-  new <name> [--vst3] [--lv2] [--kind <k>]
+  new <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Scaffold a plugin project in ./<name>
                           (Slint + derive + aura.toml)
                           CLAP is always on; flags add VST3 / LV2 feature + export
+                          --web|--webclap: wasm-ready (optional Slint; emit_webclap_link_args)
                           kinds: effect (default) | effect-mono | analyzer | instrument | note-effect
-  init [path] [--vst3] [--lv2] [--kind <k>]
+  init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Same scaffold, into an existing empty directory
                           (default: current dir; name comes from the dir name)
-  add <name> [--vst3] [--lv2] [--kind <k>]
+  add <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Add another plugin under plugins/<name>/, append
                           [[plugin]] to aura.toml, and add the crate to
                           [workspace] members in Cargo.toml (re-open)
@@ -232,12 +233,13 @@ fn cmd_validate(args: &[String]) -> ExitCode {
 // new / init (shared engine: scaffold.rs)
 // ---------------------------------------------------------------------------
 
-/// Parse `--vst3` / `--lv2` / `--clap` / `--kind <k>` (or `--kind=<k>`).
-/// Returns extra formats (beyond the always-on CLAP), the kind, and the
-/// positional args.
-fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String>), String> {
+/// Parse `--vst3` / `--lv2` / `--clap` / `--web` / `--kind <k>` (or `--kind=<k>`).
+/// Returns extra formats (beyond the always-on CLAP), the kind, web mode, and
+/// the positional args.
+fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, bool, Vec<String>), String> {
     let mut formats: Vec<String> = Vec::new();
     let mut kind = Kind::Effect;
+    let mut web = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -250,6 +252,7 @@ fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String
                 }
             }
             "--clap" => {} // default anyway
+            "--web" | "--webclap" => web = true,
             "--kind" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
@@ -262,16 +265,23 @@ fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String
             }
             _ if a.starts_with("--kind=") => kind = Kind::parse(&a["--kind=".len()..])?,
             _ if a.starts_with('-') => {
-                return Err(format!("unknown flag '{a}' (want --vst3 / --lv2 / --kind)"));
+                return Err(format!(
+                    "unknown flag '{a}' (want --vst3 / --lv2 / --web / --webclap / --kind)"
+                ));
             }
             _ => positional.push(a.clone()),
         }
         i += 1;
     }
-    Ok((formats, kind, positional))
+    Ok((formats, kind, web, positional))
 }
 
-fn make_spec(name: &str, formats: Vec<String>, kind: Kind) -> Result<ScaffoldSpec, String> {
+fn make_spec(
+    name: &str,
+    formats: Vec<String>,
+    kind: Kind,
+    web: bool,
+) -> Result<ScaffoldSpec, String> {
     if !scaffold::is_valid_crate_name(name) {
         return Err(format!(
             "'{name}' is not a valid Cargo package name (use snake_case / kebab-case letters)"
@@ -287,10 +297,17 @@ fn make_spec(name: &str, formats: Vec<String>, kind: Kind) -> Result<ScaffoldSpe
         formats,
         aura_root,
         kind,
+        web,
     })
 }
 
-fn print_scaffold_success(verb: &str, dest: &Path, cd: Option<&str>, formats: &[String]) {
+fn print_scaffold_success(
+    verb: &str,
+    dest: &Path,
+    cd: Option<&str>,
+    formats: &[String],
+    web: bool,
+) {
     let mut all: Vec<&str> = vec!["clap"];
     all.extend(formats.iter().map(String::as_str));
     let flags = all
@@ -308,10 +325,14 @@ fn print_scaffold_success(verb: &str, dest: &Path, cd: Option<&str>, formats: &[
     }
     println!("  cargo aura build {flags}");
     println!("  cargo aura install {flags} --release   # into host plugin paths");
+    if web {
+        println!("  cargo aura build --web");
+        println!("  cargo aura install --web --release   # wasm32 WebCLAP (.wclap)");
+    }
 }
 
 fn cmd_new(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -319,11 +340,15 @@ fn cmd_new(args: &[String]) -> ExitCode {
         }
     };
     if positional.len() > 1 {
-        eprintln!("usage: cargo aura new <name> [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura new <name> [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     }
     let Some(name) = positional.first() else {
-        eprintln!("usage: cargo aura new <name> [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura new <name> [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     };
 
@@ -333,7 +358,7 @@ fn cmd_new(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let spec = match make_spec(name, formats, kind) {
+    let spec = match make_spec(name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -347,14 +372,14 @@ fn cmd_new(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    print_scaffold_success("created", &dest, Some(name), &spec.formats);
+    print_scaffold_success("created", &dest, Some(name), &spec.formats, spec.web);
     ExitCode::SUCCESS
 }
 
 /// `cargo aura init [path]` — same scaffold as `new`, but into an existing
 /// empty directory (default: cwd). Package name comes from the dir name.
 fn cmd_init(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -362,7 +387,9 @@ fn cmd_init(args: &[String]) -> ExitCode {
         }
     };
     if positional.len() > 1 {
-        eprintln!("usage: cargo aura init [path] [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura init [path] [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     }
 
@@ -394,7 +421,7 @@ fn cmd_init(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    let spec = match make_spec(&name, formats, kind) {
+    let spec = match make_spec(&name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -420,7 +447,7 @@ fn cmd_init(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    print_scaffold_success("initialized", &dest, cd.as_deref(), &spec.formats);
+    print_scaffold_success("initialized", &dest, cd.as_deref(), &spec.formats, spec.web);
     ExitCode::SUCCESS
 }
 
@@ -444,7 +471,7 @@ fn cargo_toml_with_member(member: &str) -> Result<(PathBuf, String, String), Str
 /// append `[[plugin]]` to the workspace `aura.toml`, and add the crate to
 /// `[workspace] members` in `Cargo.toml`.
 fn cmd_add(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -453,7 +480,7 @@ fn cmd_add(args: &[String]) -> ExitCode {
     };
     if positional.len() != 1 {
         eprintln!(
-            "usage: cargo aura add <name> [--vst3] [--lv2] [--kind {}]",
+            "usage: cargo aura add <name> [--vst3] [--lv2] [--web|--webclap] [--kind {}]",
             Kind::SUPPORTED
         );
         return ExitCode::FAILURE;
@@ -488,7 +515,7 @@ fn cmd_add(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let spec = match make_spec(name, formats, kind) {
+    let spec = match make_spec(name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -543,6 +570,10 @@ fn cmd_add(args: &[String]) -> ExitCode {
     println!("next:");
     println!("  cargo aura build {flags} -plug {name}");
     println!("  cargo aura install {flags} --release -plug {name}");
+    if spec.web {
+        println!("  cargo aura build --web -plug {name}");
+        println!("  cargo aura install --web --release -plug {name}");
+    }
     ExitCode::SUCCESS
 }
 
@@ -2887,6 +2918,29 @@ mod tests {
             s.ends_with(r"Programs\Common") || s.ends_with("Programs/Common"),
             "{s}"
         );
+    }
+
+    #[test]
+    fn parse_scaffold_args_web() {
+        let (formats, kind, web, pos) =
+            parse_scaffold_args(&["my-plug".into(), "--web".into()]).unwrap();
+        assert!(web);
+        assert_eq!(formats, [] as [String; 0]);
+        assert_eq!(kind, Kind::Effect);
+        assert_eq!(pos, vec!["my-plug"]);
+    }
+
+    #[test]
+    fn parse_scaffold_args_webclap_alias() {
+        let (_, _, web, _) = parse_scaffold_args(&["--webclap".into(), "x".into()]).unwrap();
+        assert!(web);
+    }
+
+    #[test]
+    fn parse_scaffold_args_unknown_mentions_web() {
+        let err = parse_scaffold_args(&["--nope".into()]).unwrap_err();
+        assert!(err.contains("--web"), "{err}");
+        assert!(err.contains("--webclap"), "{err}");
     }
 
     #[test]

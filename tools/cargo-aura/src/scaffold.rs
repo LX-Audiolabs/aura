@@ -95,6 +95,8 @@ pub struct ScaffoldSpec {
     /// Path-dep root for AURA (forward slashes, no verbatim prefix).
     pub aura_root: String,
     pub kind: Kind,
+    /// `cargo aura new --web`: smoke-shaped optional Slint + wasm link args.
+    pub web: bool,
 }
 
 impl ScaffoldSpec {
@@ -139,10 +141,40 @@ pub fn files(spec: &ScaffoldSpec) -> Vec<(String, String)> {
         });
         let _ = write!(flags, " --{f}");
     }
-    feature_lines.push_str("backend-wgpu = [\"lx-aura-editor/backend-femtovg-wgpu\"]\n");
-    feature_lines
-        .push_str("backend-gl = [\"lx-aura-editor/backend-femtovg-gl\", \"lx-aura/backend-gl\"]\n");
+    if spec.web {
+        feature_lines.push_str(
+            "backend-wgpu = [\"dep:lx-aura-editor\", \"lx-aura-editor/backend-femtovg-wgpu\", \"dep:slint\"]\n",
+        );
+        feature_lines.push_str(
+            "backend-gl = [\"dep:lx-aura-editor\", \"lx-aura-editor/backend-femtovg-gl\", \"lx-aura/backend-gl\", \"dep:slint\"]\n",
+        );
+    } else {
+        feature_lines.push_str("backend-wgpu = [\"lx-aura-editor/backend-femtovg-wgpu\"]\n");
+        feature_lines.push_str(
+            "backend-gl = [\"lx-aura-editor/backend-femtovg-gl\", \"lx-aura/backend-gl\"]\n",
+        );
+    }
     let formats_doc = human.join(" + ");
+
+    let (editor_dep, slint_dep) = if spec.web {
+        (
+            format!(
+                r#"lx-aura-editor = {{ path = "{}/crates/aura-editor", default-features = false, optional = true }}"#,
+                spec.aura_root
+            ),
+            r#"slint = { version = "=1.19.1", default-features = false, features = ["std", "raw-window-handle-06", "compat-1-2"], optional = true }"#
+                .to_string(),
+        )
+    } else {
+        (
+            format!(
+                r#"lx-aura-editor = {{ path = "{}/crates/aura-editor", default-features = false }}"#,
+                spec.aura_root
+            ),
+            r#"slint = { version = "=1.17.1", default-features = false, features = ["std", "compat-1-2"] }"#
+                .to_string(),
+        )
+    };
 
     let mut cargo_toml = format!(
         r#"[package]
@@ -163,13 +195,13 @@ crate-type = ["cdylib", "lib"]
 {feature_lines}
 [dependencies]
 lx-aura = {{ path = "{}/crates/aura" }}
-lx-aura-editor = {{ path = "{}/crates/aura-editor", default-features = false }}
-slint = {{ version = "=1.17.1", default-features = false, features = ["std", "compat-1-2"] }}
+{editor_dep}
+{slint_dep}
 
 [build-dependencies]
 lx-aura-build = {{ path = "{}/crates/aura-build" }}
 "#,
-        spec.aura_root, spec.aura_root, spec.aura_root
+        spec.aura_root, spec.aura_root
     );
 
     if spec.kind == Kind::Instrument {
@@ -183,11 +215,24 @@ lx-aura-test = {{ path = "{}/crates/aura-test" }}
         );
     }
 
-    let build_rs = r#"fn main() {
+    let build_rs = if spec.web {
+        r#"fn main() {
+    aura_build::emit_webclap_link_args();
+    if std::env::var_os("CARGO_FEATURE_BACKEND_WGPU").is_some()
+        || std::env::var_os("CARGO_FEATURE_BACKEND_GL").is_some()
+    {
+        aura_build::compile("ui/main.slint").expect("slint compile");
+    }
+}
+"#
+        .to_string()
+    } else {
+        r#"fn main() {
     aura_build::compile("ui/main.slint").expect("slint compile");
 }
 "#
-    .to_string();
+        .to_string()
+    };
 
     let category = spec.kind.category();
     let aura_toml = format!(
@@ -1715,7 +1760,16 @@ mod tests {
             formats: formats.iter().map(|s| (*s).to_string()).collect(),
             aura_root: "L:/LX-Audiolabs/AURA".to_string(),
             kind: Kind::Effect,
+            web: false,
         }
+    }
+
+    fn sample_spec() -> ScaffoldSpec {
+        spec("smoke-gain", &[])
+    }
+
+    fn file_map(files: &[(String, String)]) -> std::collections::HashMap<String, String> {
+        files.iter().cloned().collect()
     }
 
     fn file<'a>(files: &'a [(String, String)], rel: &str) -> &'a str {
@@ -1725,6 +1779,37 @@ mod tests {
             .unwrap_or_else(|| panic!("missing scaffold file {rel}"))
             .1
             .as_str()
+    }
+
+    #[test]
+    fn web_scaffold_cargo_makes_slint_optional() {
+        let mut s = sample_spec();
+        s.web = true;
+        let cargo = file_map(&files(&s)).get("Cargo.toml").unwrap().clone();
+        assert!(cargo.contains("optional = true"), "{cargo}");
+        assert!(
+            cargo.contains("emit_webclap")
+                || file_map(&files(&s))["build.rs"].contains("emit_webclap_link_args")
+        );
+        assert!(cargo.contains("dep:slint"), "{cargo}");
+        assert!(cargo.contains("dep:lx-aura-editor"), "{cargo}");
+        assert!(cargo.contains("=1.19.1"), "{cargo}");
+    }
+
+    #[test]
+    fn non_web_scaffold_unchanged_slint_required() {
+        let s = sample_spec(); // web false
+        let cargo = file_map(&files(&s)).get("Cargo.toml").unwrap().clone();
+        assert!(!cargo.contains("optional = true"), "{cargo}");
+        assert!(
+            cargo.contains("lx-aura-editor = {") && cargo.contains("slint = {"),
+            "{cargo}"
+        );
+        let build = file_map(&files(&s)).get("build.rs").unwrap().clone();
+        assert!(
+            build.contains("aura_build::compile") && !build.contains("emit_webclap_link_args"),
+            "{build}"
+        );
     }
 
     #[test]
