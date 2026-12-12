@@ -40,7 +40,9 @@ pub use note_events::{
     route_param_mod, route_param_value,
 };
 pub use note_voices::{NoteVoice, NoteVoiceTable};
-pub use plugin::{ContextMenuEntry, NoteNameEntry, PluginLogic, RemoteControlsPage};
+pub use plugin::{
+    ContextMenuEntry, NoteNameEntry, PluginLogic, RemoteControlsPage, WebDevicePanel,
+};
 pub use preset::{FactoryPreset, FactoryPresetState, apply_factory_preset, load_preset_file};
 pub use process::{ProcessContext, ProcessStatus};
 pub use state::{StateContext, decode_state, encode_state};

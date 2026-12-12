@@ -47,7 +47,7 @@ pub use aura_core::{
     NoteExpression, NoteNameEntry, NoteTarget, NoteVoice, NoteVoiceTable, ParamEvent,
     ParamEventQueue, PluginCategory, PluginContext, PluginInfo, PluginLogic, ProcessContext,
     ProcessMode, ProcessStatus, RawWindowHandle, RemoteControlsPage, StateContext, Transport,
-    Tuning, TuningEvent, TuningInfo, Ump, UmpBuffer, UmpEvent, append_midi_as_notes,
+    Tuning, TuningEvent, TuningInfo, Ump, UmpBuffer, UmpEvent, WebDevicePanel, append_midi_as_notes,
     append_midi_as_ump, append_notes_as_midi, append_ump_as_midi, append_ump_as_notes,
     append_ump_as_notes_for_type, append_ump_as_notes_limited, apply_factory_preset, decode_state,
     encode_state, layout_at, load_preset_file, note_split_points, note_split_points_into,
@@ -92,9 +92,10 @@ pub mod prelude {
         NoteVoiceTable, ParamEnum, ParamFlags, ParamInfo, ParamRange, ParamUnit, ParamValueKind,
         Params, PluginCategory, PluginContext, PluginInfo, PluginLogic, ProcessContext,
         ProcessMode, ProcessStatus, RawWindowHandle, RemoteControlsPage, SmoothingStyle,
-        StateContext, Transport, Ump, UmpBuffer, append_midi_as_notes, append_ump_as_notes,
-        append_ump_as_notes_for_type, append_ump_as_notes_limited, decode_state, encode_state,
-        layout_at, note_split_points, note_split_points_into, notes_or_midi,
+        StateContext, Transport, Ump, UmpBuffer, WebDevicePanel, append_midi_as_notes,
+        append_ump_as_notes, append_ump_as_notes_for_type, append_ump_as_notes_limited,
+        decode_state, encode_state, layout_at, note_split_points, note_split_points_into,
+        notes_or_midi,
     };
     // FloatParamReadF64: same method names as F32 → E0034 if both in prelude.
     // Use `aura::FloatParamReadF64` explicitly.
