@@ -27,7 +27,16 @@ if [[ ! -f "${WASM}" ]]; then
 fi
 
 echo "=== exports (${WASM}) ==="
-python - "${WASM}" <<'PY'
+# CI Linux runners often ship `python3` only (no `python` shim).
+if command -v python3 >/dev/null 2>&1; then
+  PY=python3
+elif command -v python >/dev/null 2>&1; then
+  PY=python
+else
+  echo "error: need python3 or python to parse wasm exports" >&2
+  exit 1
+fi
+"${PY}" - "${WASM}" <<'PY'
 import struct, sys
 from pathlib import Path
 
