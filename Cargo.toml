@@ -12,6 +12,7 @@ members = [
     "crates/aura-editor",
     "crates/aura-dsp",
     "crates/aura-midi",
+    "crates/aura-webclap",
     "crates/aura-build",
     "crates/aura-test",
     "crates/aura-hot",
@@ -53,6 +54,7 @@ lx-aura-baseview = { path = "crates/aura-baseview", version = "0.17.2", default-
 lx-aura-editor = { path = "crates/aura-editor", version = "0.17.2", default-features = false }
 lx-aura-dsp = { path = "crates/aura-dsp", version = "0.17.2" }
 lx-aura-midi = { path = "crates/aura-midi", version = "0.17.2" }
+lx-aura-webclap = { path = "crates/aura-webclap", version = "0.17.2" }
 lx-aura-build = { path = "crates/aura-build", version = "0.17.2" }
 lx-aura-test = { path = "crates/aura-test", version = "0.17.2" }
 

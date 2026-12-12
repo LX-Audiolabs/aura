@@ -3490,6 +3490,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "lx-aura-webclap"
+version = "0.17.2"
+
+[[package]]
 name = "lyon_algorithms"
 version = "1.0.20"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -1,0 +1,17 @@
+/* openDAW device-panel tokens — no outer chrome (host draws frame). */
+@import url("https://fonts.googleapis.com/css2?family=Rubik:wght@400;500&display=swap");
+
+:root {
+  --color-panel-background: hsl(197, 14%, 12%);
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  background: var(--color-panel-background);
+  font-family: Rubik, system-ui, sans-serif;
+}
