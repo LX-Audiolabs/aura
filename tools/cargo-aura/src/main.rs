@@ -4,7 +4,7 @@
 //!   cargo install --path tools/cargo-aura --force
 //!
 //! Usage:
-//!   cargo aura new my-plugin
+//!   cargo aura new my-plugin [--web|--webclap]
 //!   cargo aura add other-plugin
 //!   cargo aura build [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
 //!   cargo aura install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
@@ -70,7 +70,9 @@ Commands:
                           Scaffold a plugin project in ./<name>
                           (Slint + derive + aura.toml)
                           CLAP is always on; flags add VST3 / LV2 feature + export
-                          --web|--webclap: wasm-ready (optional Slint; emit_webclap_link_args)
+                          --web|--webclap: wasm-ready (smoke Cargo; optional Slint;
+                                 web_device_panel + web/index.html, width 70)
+                                 future: optional Slint-Wasm second window (not this CLI)
                           kinds: effect (default) | effect-mono | analyzer | instrument | note-effect
   init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Same scaffold, into an existing empty directory
@@ -86,7 +88,7 @@ Commands:
                           (-plug builds each selected workspace member in turn)
                           --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
-                          --web|--webclap: wasm32 CLAP (headless DSP; no GUI)
+                          --web|--webclap: wasm32 CLAP (no desktop GUI; HTML panel if opted in)
                                  --release → profile release-webclap (panic=abort)
   install [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
@@ -94,6 +96,8 @@ Commands:
                           --release → target/release-plugin/
                           --hot: CLAP proxy + sibling .impl (see watch)
                           --web: Name.wclap/ + Name.wclap.tar.gz (module.wasm, index.html, LICENSE)
+                                 packs kit when web/index.html present; fails if
+                                 web_device_panel in lib.rs without that page; else stub
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
@@ -134,7 +138,7 @@ Ship matrix:
   CLAP  — Linux, Windows, macOS
   VST3  — Linux, Windows, macOS (native; not Wine)
   LV2   — Linux WIP (reduced subset; rust-lv2 has no macOS)
-  WebCLAP — wasm32 (headless DSP; experimental)
+  WebCLAP — wasm32 (experimental; HTML panel; Slint-Wasm 2nd window later)
 "
     );
 }
@@ -2621,7 +2625,7 @@ struct BuildArgs {
     /// CLAP proxy + sibling `.impl` so watch can replace DSP while the host
     /// keeps `Name.clap` mapped.
     hot: bool,
-    /// `wasm32-unknown-unknown` CLAP (`WebCLAP`). Headless DSP only today.
+    /// `wasm32-unknown-unknown` CLAP (`WebCLAP`). HTML panel when `web_device_panel` opts in.
     web: bool,
     /// Plugins selected via `-plug <name> [<name> ...]`. Empty means
     /// "current crate" (legacy single-crate behaviour).

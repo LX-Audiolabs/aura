@@ -127,6 +127,12 @@ named `SlintParentedWindow::new` or `Instance::set_host_scale`.
 Run `cargo aura preview` for UI work without loading a DAW. This previews the
 component; it does not validate the CLAP wrapper or DSP.
 
+`WebCLAP` (experimental, wasm32): `cargo aura new --web` (alias `--webclap`)
+scaffolds smoke-shaped Cargo, `web_device_panel()`, and `web/index.html` (openDAW
+kit panel, width 70). `cargo aura install --web` **fails** if `web_device_panel`
+appears in `lib.rs` without `web/index.html`; omit both for a headless stub.
+Desktop Slint stays desktop-only. Local notes: `docs/webclap.md`.
+
 ## State and presets
 
 The wrappers call `PluginLogic::save_state_with_context` and
