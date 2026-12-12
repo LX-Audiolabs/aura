@@ -19,7 +19,7 @@ recorded in [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 | | |
 |--|--|
-| **Status** | **0.18.0** (wgpu default, dual GL ship path, native Linux VST3, experimental WebCLAP); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
+| **Status** | **0.18.0** (wgpu default, dual GL ship path, native Linux VST3, experimental `WebCLAP`); production LX plugins on [lx-audiolabs-plugins](https://github.com/LX-Audiolabs/lx-audiolabs-plugins) |
 | **Dependency** | `lx-aura` / `lx-aura-*` published to crates.io; `aura-host` / `aura-hot` / examples path-only (`publish = false`) |
 | **License** | [GPL-3.0-or-later](./LICENSE) |
 | **Rust** | 1.95+ MSRV (stable channel in `rust-toolchain.toml`), edition 2024 |
@@ -66,7 +66,7 @@ Same rule as Slint: one primary format, no kitchen-sink matrix.
 | **CLAP** | yes | yes | yes | Primary — always |
 | **VST3** | yes | yes | yes | Secondary |
 | **LV2** | WIP | — | — | Linux only, not product-ready |
-| **WebCLAP** | exp. (`wasm32`) | exp. | exp. | Headless DSP (`cargo aura build --web`); details in local `docs/webclap.md` |
+| **`WebCLAP`** | exp. (`wasm32`) | exp. | exp. | Headless DSP (`cargo aura build --web`); details in local `docs/webclap.md` |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 
