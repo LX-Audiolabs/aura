@@ -71,7 +71,8 @@ Commands:
                           (Slint + derive + aura.toml)
                           CLAP is always on; flags add VST3 / LV2 feature + export
                           --web|--webclap: wasm-ready (smoke Cargo; optional Slint;
-                                 web_device_panel + web/index.html, width 70)
+                                 web_device_panel + web/index.html, width 70;
+                                 analyzer 120)
                                  future: optional Slint-Wasm second window (not this CLI)
                           kinds: effect (default) | effect-mono | analyzer | instrument | note-effect
   init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]

@@ -14,8 +14,8 @@ Versioning: [SemVer](https://semver.org/).
   - smoke-shaped Cargo (`clap` default; Slint / `lx-aura-editor` optional behind
     `backend-wgpu` / `backend-gl`)
   - `build.rs` calls `aura_build::emit_webclap_link_args()`
-  - `web_device_panel()` + `web/index.html` (kit panel, `width_at_176` **70** for
-    all kinds this slice)
+  - `web_device_panel()` + `web/index.html` (kit panel, `width_at_176` **70**;
+    analyzer **120** for Trim + Peak columns)
   - analyzer: Trim interactive; Peak L/R display-only (POLL readouts)
 - Docs: `docs/webclap.md` author steps; README / CLAP-GUIDE pointer.
 

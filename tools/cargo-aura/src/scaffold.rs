@@ -378,19 +378,29 @@ fn editor_params_ty(web: bool) -> &'static str {
     }
 }
 
-fn web_device_panel_fn(web: bool) -> &'static str {
-    if web {
+/// openDAW mini-panel width at height 176. Analyzer needs 120 (Trim + Peak columns).
+fn web_panel_width_at_176(kind: Kind) -> u32 {
+    match kind {
+        Kind::Analyzer => 120,
+        _ => 70,
+    }
+}
+
+fn web_device_panel_fn(web: bool, kind: Kind) -> String {
+    if !web {
+        return String::new();
+    }
+    let width = web_panel_width_at_176(kind);
+    format!(
         r#"
-    fn web_device_panel() -> Option<WebDevicePanel> {
-        Some(WebDevicePanel {
+    fn web_device_panel() -> Option<WebDevicePanel> {{
+        Some(WebDevicePanel {{
             uri: "/index.html",
-            width_at_176: 70,
-        })
-    }
+            width_at_176: {width},
+        }})
+    }}
 "#
-    } else {
-        ""
-    }
+    )
 }
 
 fn bipolar_plain_param_js(key: &str, id: u32, label: &str, unit: &str) -> String {
@@ -443,6 +453,7 @@ fn web_panel_html(display: &str, kind: Kind) -> String {
             r#"[{ large: "trim" }, { readouts: ["peakL", "peakR"] }]"#,
         ),
     };
+    let width = web_panel_width_at_176(kind);
     format!(
         r#"<!DOCTYPE html>
 <html lang="en" translate="no">
@@ -457,7 +468,7 @@ fn web_panel_html(display: &str, kind: Kind) -> String {
   <div id="stage"></div>
   <script>
     AuraPanel.mount({{
-      width: 70,
+      width: {width},
       params: {{
 {params_js}
       }},
@@ -681,7 +692,7 @@ fn effect_lib_rs(
     let editor_cfg = editor_fn_cfg(web);
     let arc_use = arc_use(web);
     let editor_params = editor_params_ty(web);
-    let panel = web_device_panel_fn(web);
+    let panel = web_device_panel_fn(web, kind);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -814,7 +825,7 @@ fn instrument_lib_rs(
     let editor_cfg = editor_fn_cfg(web);
     let arc_use = arc_use(web);
     let editor_params = editor_params_ty(web);
-    let panel = web_device_panel_fn(web);
+    let panel = web_device_panel_fn(web, kind);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -1147,7 +1158,7 @@ fn analyzer_lib_rs(
     let editor_cfg = editor_fn_cfg(web);
     let arc_use = arc_use(web);
     let editor_params = editor_params_ty(web);
-    let panel = web_device_panel_fn(web);
+    let panel = web_device_panel_fn(web, kind);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -1367,7 +1378,7 @@ fn note_effect_lib_rs(
     let editor_cfg = editor_fn_cfg(web);
     let arc_use = arc_use(web);
     let editor_params = editor_params_ty(web);
-    let panel = web_device_panel_fn(web);
+    let panel = web_device_panel_fn(web, Kind::NoteEffect);
     format!(
         r#"//! {display} — AURA note effect ({formats_doc} via `aura-*` wrappers).
 //!
@@ -2050,13 +2061,20 @@ mod tests {
     }
 
     #[test]
-    fn web_device_panel_width_70() {
+    fn web_device_panel_width_matches_kind() {
         for kind in WEB_KINDS {
+            let expected = web_panel_width_at_176(kind);
             let out = files(&web_spec("w70", kind));
             let lib = file(&out, "src/lib.rs");
-            assert!(lib.contains("width_at_176: 70"), "{kind:?} {lib}");
+            assert!(
+                lib.contains(&format!("width_at_176: {expected}")),
+                "{kind:?} {lib}"
+            );
             let html = file(&out, "web/index.html");
-            assert!(html.contains("width: 70"), "{kind:?} {html}");
+            assert!(
+                html.contains(&format!("width: {expected}")),
+                "{kind:?} {html}"
+            );
         }
     }
 
