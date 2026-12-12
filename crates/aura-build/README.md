@@ -16,7 +16,7 @@ fn main() {
 ```
 
 `emit_webclap_link_args` exports `clap_entry` / `malloc` / `free` for WebCLAP.
-See [`WEBCLAP.md`](WEBCLAP.md).
+Local notes: `docs/webclap.md`.
 
 ```slint
 import { Knob, AuraTheme } from "@aura";

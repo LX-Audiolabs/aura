@@ -1429,7 +1429,7 @@ fn webclap_archive_name(display: &str) -> String {
 
 /// Headless placeholder page so openDAW-shaped bundles have `index.html`.
 /// Real webview/frames UI is a later product path — not Slint.
-/// See `crates/aura-clap/WEBCLAP.md`.
+/// Local notes: `docs/webclap.md`.
 fn webclap_stub_index_html(display: &str) -> String {
     format!(
         r#"<!DOCTYPE html>
