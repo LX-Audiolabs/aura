@@ -85,14 +85,14 @@ Commands:
                           (-plug builds each selected workspace member in turn)
                           --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
-                          --web: wasm32-unknown-unknown CLAP (headless DSP; no GUI)
-                                 --release → profile release-webclap
-  install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
+                          --web|--webclap: wasm32 CLAP (headless DSP; no GUI)
+                                 --release → profile release-webclap (panic=abort)
+  install [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
                           (-plug installs each selected plugin in turn)
                           --release → target/release-plugin/
                           --hot: CLAP proxy + sibling .impl (see watch)
-                          --web: Name.wclap/module.wasm under WEBCLAPINS or target/webclap/
+                          --web: Name.wclap/ + Name.wclap.tar.gz (module.wasm, index.html, LICENSE)
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
@@ -1380,7 +1380,10 @@ fn install_formats(
     ExitCode::SUCCESS
 }
 
-/// Package `{pkg}.wasm` as `{display}.wclap/module.wasm` (`WebCLAP` bundle layout).
+/// Package `{pkg}.wasm` as `{display}.wclap/` + `{display}.wclap.tar.gz`.
+///
+/// Bundle contents (openDAW-shaped, headless stub):
+/// `module.wasm`, `index.html` (placeholder — no Webview UI yet), `LICENSE`.
 fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
@@ -1400,14 +1403,100 @@ fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), St
 
     let display = plugin_display_name(pkg);
     let dest_root = resolve_webclap_install_dir();
+    fs::create_dir_all(&dest_root).map_err(|e| e.to_string())?;
+
     let bundle = dest_root.join(format!("{display}.wclap"));
     if bundle.exists() {
         remove_path_all(&bundle)?;
     }
     fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
-    let dest = bundle.join("module.wasm");
-    copy_replace(src, &dest)?;
-    println!("installed {}", dest.display());
+    copy_replace(src, &bundle.join("module.wasm"))?;
+    fs::write(bundle.join("index.html"), webclap_stub_index_html(&display))
+        .map_err(|e| e.to_string())?;
+    write_webclap_license(&bundle)?;
+
+    let archive = dest_root.join(webclap_archive_name(&display));
+    write_webclap_tar_gz(&bundle, &archive)?;
+
+    println!("installed {}", bundle.display());
+    println!("archived  {}", archive.display());
+    Ok(())
+}
+
+fn webclap_archive_name(display: &str) -> String {
+    format!("{display}.wclap.tar.gz")
+}
+
+/// Headless placeholder page so openDAW-shaped bundles have `index.html`.
+/// Real webview/frames UI is a later product path — not Slint.
+fn webclap_stub_index_html(display: &str) -> String {
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>{display} (AURA WebCLAP)</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  html,body {{ margin:0; height:100%; background:#111; color:#bbb;
+    font:14px/1.4 system-ui,sans-serif; display:grid; place-items:center; }}
+  main {{ max-width:28rem; padding:1.5rem; text-align:center; }}
+  code {{ color:#9cf; }}
+</style>
+</head>
+<body>
+<main>
+  <h1>{display}</h1>
+  <p>AURA WebCLAP bundle — <strong>headless DSP</strong> (no UI yet).</p>
+  <p><code>module.wasm</code> exports <code>clap_entry</code>,
+     <code>malloc</code>, <code>free</code>.</p>
+</main>
+</body>
+</html>
+"#
+    )
+}
+
+fn write_webclap_license(bundle: &Path) -> Result<(), String> {
+    let dest = bundle.join("LICENSE");
+    // Prefer workspace LICENSE next to aura root; fall back to SPDX id.
+    if let Ok(root) = aura_root() {
+        let src = root.join("LICENSE");
+        if src.is_file() {
+            return copy_replace(&src, &dest);
+        }
+    }
+    fs::write(&dest, "GPL-3.0-or-later\n").map_err(|e| e.to_string())
+}
+
+/// `tar -czf archive -C parent dirname` — needs system `tar` (GNU/bsdtar).
+fn write_webclap_tar_gz(bundle: &Path, archive: &Path) -> Result<(), String> {
+    let parent = bundle
+        .parent()
+        .ok_or_else(|| format!("bundle has no parent: {}", bundle.display()))?;
+    let name = bundle
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| format!("bundle has no name: {}", bundle.display()))?;
+    if archive.exists() {
+        fs::remove_file(archive).map_err(|e| e.to_string())?;
+    }
+    let status = Command::new("tar")
+        .args(["-czf"])
+        .arg(archive)
+        .arg("-C")
+        .arg(parent)
+        .arg(name)
+        .status()
+        .map_err(|e| {
+            format!("failed to run tar (need GNU/bsdtar on PATH to make .wclap.tar.gz): {e}")
+        })?;
+    if !status.success() {
+        return Err(format!(
+            "tar -czf failed with status {status} for {}",
+            archive.display()
+        ));
+    }
     Ok(())
 }
 
@@ -2475,6 +2564,8 @@ fn cargo_profile_args(release: bool, web: bool) -> Vec<String> {
             "profile.release-webclap.strip=\"symbols\"".into(),
             "--config".into(),
             "profile.release-webclap.debug=false".into(),
+            "--config".into(),
+            "profile.release-webclap.panic=\"abort\"".into(),
         ];
     }
     vec![
@@ -2552,7 +2643,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
             "--clap" => formats.push("clap".into()),
             "--vst3" => formats.push("vst3".into()),
             "--lv2" => formats.push("lv2".into()),
-            "--web" => web = true,
+            "--web" | "--webclap" => web = true,
             "--release" => release = true,
             "--hot" => hot = true,
             "--backend" => {
@@ -2771,6 +2862,7 @@ mod tests {
                 .any(|w| w[0] == "--profile" && w[1] == "release-webclap")
         );
         assert!(web.iter().any(|a| a.contains("opt-level=\"s\"")), "{web:?}");
+        assert!(web.iter().any(|a| a.contains("panic=\"abort\"")), "{web:?}");
     }
 
     #[test]
@@ -2787,6 +2879,35 @@ mod tests {
         assert_eq!(p.formats, vec!["clap"]);
         assert_eq!(p.plugins, vec!["smoke-gain"]);
         assert!(p.backend.is_none());
+    }
+
+    #[test]
+    fn parse_build_args_webclap_alias() {
+        let p = parse_build_args(&["--webclap".into()]).unwrap();
+        assert!(p.web);
+        assert_eq!(p.formats, vec!["clap"]);
+    }
+
+    #[test]
+    fn webclap_stub_index_html_is_headless() {
+        let html = webclap_stub_index_html("smoke-gain");
+        assert!(html.contains("smoke-gain"), "{html}");
+        assert!(
+            html.contains("headless") || html.contains("no UI"),
+            "{html}"
+        );
+        assert!(
+            !html.contains("<script src="),
+            "no external scripts: {html}"
+        );
+    }
+
+    #[test]
+    fn webclap_tar_gz_name() {
+        assert_eq!(
+            webclap_archive_name("Smoke Gain"),
+            "Smoke Gain.wclap.tar.gz"
+        );
     }
 
     #[test]

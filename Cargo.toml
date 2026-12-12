@@ -102,8 +102,9 @@ codegen-units = 1
 strip = "symbols"
 debug = false
 
-# WebCLAP ship path (`cargo aura build --web --release`).
-# Size-biased: opt-level=s + thin LTO + strip. Same panic=unwind as native.
+# WebCLAP ship path (`cargo aura build --web/--webclap --release`).
+# Size-biased: opt-level=s + thin LTO + strip. panic=abort (no unwind tables
+# in the .wasm; browser/AudioWorklet hosts have no catch_unwind path).
 # Artifacts: target/wasm32-unknown-unknown/release-webclap/.
 [profile.release-webclap]
 inherits = "release"
@@ -112,6 +113,7 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 debug = false
+panic = "abort"
 
 [profile.shell]
 inherits = "release"
