@@ -1,6 +1,10 @@
 // aura-webclap device-panel kit (openDAW pattern). Plain script → `AuraPanel`.
-// Frames: Task 1 layout. Gestures: hover + vertical drag; no dblclick/contextmenu/wheel;
-// no preventDefault on press; setPointerCapture OK. `kind: "plain"` sends f64 low..high.
+// Frames: POLL/BEGIN/SET/END/HOVER. Gestures: hover + vertical drag; no dblclick/
+// contextmenu/wheel; no preventDefault on press; setPointerCapture OK.
+// Kinds: "plain" f64 low..high; "int" whole; "range" 0..1; "steps" labels[low..high];
+// "bool" → steps 0..1 labels Off/On.
+// Layout keys: large, knobs, stack, readouts, choices (choiceRow), labels (row, null=gap),
+// meters (POLL bar, no SET).
 "use strict";
 var AuraPanel = (() => {
   const PAGE_POLL = 1;
@@ -136,22 +140,25 @@ var AuraPanel = (() => {
     const u = clamp(unit, 0, 1);
     if (p.kind === "range") return u;
     const raw = p.low + u * (p.high - p.low);
-    if (p.kind === "int") return Math.round(raw);
-    // "plain" (and unknown): continuous f64 in low..high
+    if (p.kind === "int" || p.kind === "steps") return Math.round(raw);
     return raw;
   };
 
   const defaultText = (p, value) => {
     if (typeof p.format === "function") return p.format(value);
+    if (p.kind === "steps" && Array.isArray(p.labels)) {
+      const i = Math.round(value - p.low);
+      if (i >= 0 && i < p.labels.length) return p.labels[i];
+    }
     const unit = p.unit ?? "";
-    if (p.kind === "int") return `${Math.round(value)}${unit}`;
+    if (p.kind === "int" || p.kind === "steps") return `${Math.round(value)}${unit}`;
     const n = Math.abs(value) >= 10 ? value.toFixed(1) : value.toFixed(2);
     return `${n}${unit}`;
   };
 
   /**
    * Controls context: { param(key), get(key), set(key,v), text(key,v), host }.
-   * Kinds: "range" 0..1; "plain" continuous low..high; "int" whole low..high.
+   * Kinds: "range" 0..1; "plain" continuous low..high; "int" whole; "steps" discrete.
    */
   const controls = (context) => {
     const { param, get, set, text, host } = context;
@@ -159,12 +166,24 @@ var AuraPanel = (() => {
     const dragging = new Set();
     const update = () => views.forEach((v) => v());
 
-    const draggable = (element, key) => {
+    const step = (key, value) => {
+      const p = param(key);
+      const v = clamp(Math.round(value), p.low, p.high);
+      host.begin(p.id);
+      set(key, v);
+      host.end(p.id);
+    };
+
+    const draggable = (element, key, onStep) => {
       const p = param(key);
       let drag = null;
       element.addEventListener("pointerdown", () => host.hover(p.id), { capture: true });
       element.addEventListener("pointerdown", (event) => {
         if (event.button !== 0 || event.ctrlKey || drag !== null) return;
+        if (p.kind === "steps") {
+          onStep?.();
+          return;
+        }
         element.setPointerCapture(event.pointerId);
         drag = { pointerId: event.pointerId, unit: unitOf(p, get(key)) };
         element.classList.add("active");
@@ -219,6 +238,103 @@ var AuraPanel = (() => {
       return element;
     };
 
+    const choice = (key) => {
+      const p = param(key);
+      const labels = p.labels ?? [];
+      const element = document.createElement("div");
+      element.className = "choice";
+      const pillsBox = Object.assign(document.createElement("div"), { className: "pills" });
+      element.append(pillsBox);
+      if (p.label) {
+        element.append(Object.assign(document.createElement("div"), { className: "label", textContent: p.label }));
+      }
+      const pills = labels.map((label, index) => {
+        const pill = Object.assign(document.createElement("span"), { textContent: label });
+        pill.addEventListener("pointerdown", (event) => {
+          if (event.button === 0 && !event.ctrlKey) step(key, p.low + index);
+        });
+        pillsBox.append(pill);
+        return pill;
+      });
+      element.addEventListener("pointerdown", () => host.hover(p.id), { capture: true });
+      element.addEventListener("pointermove", () => host.hover(p.id));
+      element.addEventListener("pointerleave", () => host.hover(null));
+      views.push(() =>
+        pills.forEach((pill, index) =>
+          pill.classList.toggle("on", index === Math.round(get(key) - p.low)),
+        ),
+      );
+      return element;
+    };
+
+    const choiceRow = (key) => {
+      const p = param(key);
+      const labels = p.labels ?? [];
+      const element = document.createElement("div");
+      element.className = "parameter steps";
+      const name = Object.assign(document.createElement("span"), { className: "name", textContent: p.label ?? "" });
+      const pillsBox = Object.assign(document.createElement("span"), { className: "pills" });
+      element.append(name, pillsBox);
+      const pills = labels.map((label, index) => {
+        const pill = Object.assign(document.createElement("span"), { textContent: label });
+        pill.addEventListener("pointerdown", (event) => {
+          if (event.button === 0 && !event.ctrlKey) step(key, p.low + index);
+        });
+        pillsBox.append(pill);
+        return pill;
+      });
+      element.addEventListener("pointerdown", () => host.hover(p.id), { capture: true });
+      element.addEventListener("pointermove", () => host.hover(p.id));
+      element.addEventListener("pointerleave", () => host.hover(null));
+      views.push(() =>
+        pills.forEach((pill, index) =>
+          pill.classList.toggle("on", index === Math.round(get(key) - p.low)),
+        ),
+      );
+      return element;
+    };
+
+    const row = (key) => {
+      const p = param(key);
+      const element = document.createElement("div");
+      element.className = "parameter";
+      const name = Object.assign(document.createElement("span"), { className: "name", textContent: p.label ?? "" });
+      const valueEl = Object.assign(document.createElement("span"), { className: "value" });
+      element.append(name, valueEl);
+      views.push(() => {
+        valueEl.textContent = text(key, get(key));
+      });
+      draggable(element, key, () => {
+        const cur = Math.round(get(key));
+        step(key, cur >= p.high ? p.low : cur + 1);
+      });
+      return element;
+    };
+
+    /** POLL-only level bar. `get(key)` is 0..1 (DSP dB-mapped). No SET. */
+    const meter = (key) => {
+      const p = param(key);
+      const element = document.createElement("div");
+      element.className = "meter";
+      const track = Object.assign(document.createElement("div"), { className: "track" });
+      const fill = Object.assign(document.createElement("div"), { className: "fill" });
+      track.append(fill);
+      const label = Object.assign(document.createElement("div"), {
+        className: "label",
+        textContent: p.label ?? "",
+      });
+      element.append(track, label);
+      views.push(() => {
+        fill.style.height = `${clamp(get(key), 0, 1) * 100}%`;
+      });
+      return element;
+    };
+
+    const control = (key, size) => {
+      const p = param(key);
+      return p.kind === "steps" ? choice(key) : knob(key, size);
+    };
+
     /** POLL/status text only — no BEGIN/SET/END, no hover. */
     const statusReadout = (key) => {
       const p = param(key);
@@ -241,7 +357,7 @@ var AuraPanel = (() => {
         const cells = document.createElement("div");
         if (column.large !== undefined) {
           cells.className = "column large";
-          cells.append(knob(column.large, SIZES.L));
+          cells.append(control(column.large, SIZES.L));
         } else if (column.knobs !== undefined) {
           cells.className = `column rows-${column.rows ?? 3}`;
           for (const cell of column.knobs) {
@@ -252,19 +368,34 @@ var AuraPanel = (() => {
         } else if (column.stack !== undefined) {
           cells.className = "column stack";
           for (const [key, size] of column.stack) {
-            cells.append(knob(key, SIZES[size] ?? SIZES.M));
+            cells.append(control(key, SIZES[size] ?? SIZES.M));
           }
         } else if (column.readouts !== undefined) {
           cells.className = "column readouts";
           for (const key of column.readouts) {
             cells.append(statusReadout(key));
           }
+        } else if (column.choices !== undefined) {
+          cells.className = "column labels choices";
+          for (const key of column.choices) cells.append(choiceRow(key));
+        } else if (column.labels !== undefined) {
+          cells.className = "column labels";
+          for (const key of column.labels) {
+            cells.append(
+              key === null
+                ? Object.assign(document.createElement("div"), { className: "gap" })
+                : row(key),
+            );
+          }
+        } else if (column.meters !== undefined) {
+          cells.className = "column meters";
+          for (const key of column.meters) cells.append(meter(key));
         }
         group.append(cells);
       }
     };
 
-    return { knob, layout, update, dragging };
+    return { knob, choice, choiceRow, row, meter, layout, update, dragging };
   };
 
   /** Parse PLUGIN_STATUS: u8 type, u8 count, count×(u32 id LE + f64 plain LE). */
@@ -292,13 +423,19 @@ var AuraPanel = (() => {
     const params = new Map(
       Object.entries(spec.params).map(([key, p]) => [
         key,
-        {
-          kind: "plain",
-          low: 0,
-          high: 1,
-          bipolar: false,
-          ...p,
-        },
+        (() => {
+          const base = { kind: "plain", low: 0, high: 1, bipolar: false, ...p };
+          if (base.kind === "bool") {
+            return {
+              ...base,
+              kind: "steps",
+              low: 0,
+              high: 1,
+              labels: base.labels ?? ["Off", "On"],
+            };
+          }
+          return base;
+        })(),
       ]),
     );
     const values = new Map(
@@ -312,7 +449,7 @@ var AuraPanel = (() => {
       get: (key) => values.get(key),
       set: (key, next) => {
         const p = params.get(key);
-        const value = p.kind === "int" ? Math.round(next) : next;
+        const value = p.kind === "int" || p.kind === "steps" ? Math.round(next) : next;
         if (value === values.get(key)) return;
         values.set(key, value);
         sent.set(p.id, { value, time: performance.now() });
