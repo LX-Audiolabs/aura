@@ -1415,7 +1415,7 @@ fn install_formats(
 ///
 /// Bundle: `module.wasm`, `index.html`, optional `panel.js`/`panel.css`, `LICENSE`.
 /// When the plugin crate has `web/index.html`, pack that page + kit assets;
-/// otherwise keep the headless stub page.
+/// else stub unless sources declare `web_device_panel` (then error).
 fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
@@ -1484,8 +1484,9 @@ fn find_plugin_crate_dir(name: &str) -> Option<PathBuf> {
 
 /// Pack wasm + page into an existing `bundle/` directory.
 ///
-/// If `plugin_dir/web/index.html` exists, copy it and kit `panel.js`/`panel.css`;
-/// else write the headless stub `index.html`.
+/// If `plugin_dir/web/index.html` exists, copy it and kit `panel.js`/`panel.css`.
+/// Else if sources declare `web_device_panel`, fail (no stub). Else write the
+/// headless stub `index.html`.
 fn pack_webclap_bundle(
     wasm_src: &Path,
     plugin_dir: &Path,
@@ -1507,16 +1508,30 @@ fn pack_webclap_bundle(
             }
             copy_replace(&src, &bundle.join(name))?;
         }
+    } else if webclap_sources_declare_panel(plugin_dir) {
+        return Err(format!(
+            "`{display}` declares web_device_panel but has no web/index.html — \
+             add web/index.html or drop web_device_panel for a headless stub pack"
+        ));
     } else {
-        eprintln!(
-            "warning: packing WebCLAP stub for `{display}` — no web/index.html; \
-             wasm may still advertise opendaw:device-panel if PluginLogic::web_device_panel() is set"
-        );
+        eprintln!("warning: packing WebCLAP stub for `{display}` — no web/index.html");
         fs::write(bundle.join("index.html"), webclap_stub_index_html(display))
             .map_err(|e| e.to_string())?;
     }
     write_webclap_license(bundle)?;
     Ok(())
+}
+
+/// True if `src/lib.rs` or crate-root `lib.rs` contains `web_device_panel`.
+fn webclap_sources_declare_panel(plugin_dir: &Path) -> bool {
+    for rel in ["src/lib.rs", "lib.rs"] {
+        if let Ok(src) = fs::read_to_string(plugin_dir.join(rel))
+            && src.contains("web_device_panel")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn webclap_archive_name(display: &str) -> String {
@@ -3077,9 +3092,10 @@ mod tests {
             "stub"
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("plugin")).unwrap();
+        fs::create_dir_all(root.join("plugin/src")).unwrap();
         fs::create_dir_all(root.join("kit")).unwrap();
         fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("plugin/src/lib.rs"), "fn process() {}\n").unwrap();
         fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
         fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
         fs::write(root.join("module.wasm"), b"\0asm").unwrap();
@@ -3103,6 +3119,43 @@ mod tests {
         );
         assert!(!bundle.join("panel.js").exists(), "stub must not copy kit");
         assert!(!bundle.join("panel.css").exists(), "stub must not copy kit");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_webclap_bundle_errors_when_panel_declared_without_web() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "fail-panel"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin/src")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(
+            root.join("plugin/src/lib.rs"),
+            "fn web_device_panel() -> Option<WebDevicePanel> { None }\n",
+        )
+        .unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Fail.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        let err = pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "FailPlug",
+        )
+        .unwrap_err();
+        assert!(err.contains("web_device_panel"), "{err}");
+        assert!(err.contains("web/index.html"), "{err}");
+        assert!(
+            !bundle.join("index.html").is_file(),
+            "must not write stub index.html"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
