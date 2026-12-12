@@ -53,7 +53,7 @@ passing validator run is not proof of allocation-free processing.
 
 | Capability | Status | Limits / evidence |
 |------------|--------|-------------------|
-| Plugin factory and entry | Supported | One plugin descriptor per export; factory validation exercises enumeration/creation and invalid IDs. **WebCLAP (exp.):** same `clap_entry` + wasm `malloc`/`free` — see [`WEBCLAP.md`](WEBCLAP.md) |
+| Plugin factory and entry | Supported | One plugin descriptor per export; factory validation exercises enumeration/creation and invalid IDs. **WebCLAP (exp.):** same `clap_entry` + wasm `malloc`/`free` — see [`crates/aura-clap/WEBCLAP.md`](crates/aura-clap/WEBCLAP.md) |
 | Preset-discovery factory/2 (+ compat ID) | Partial | Non-empty `factory_presets()` enables bundled PLUGIN locations; not a filesystem preset catalog. [Source](crates/aura-clap/src/preset_load.rs) |
 | Native notes, expressions, per-note modulation | Supported | `ProcessContext.notes` / `notes_out`; voice allocation/application remains product logic. NOTE_END output and mirror-priority tests exist |
 | MIDI 1 / MIDI 2 | Partial | Raw MIDI/UMP and output queues; native MIDI 2 input/output tests exist. No arbitrary multi-port API; no full typed SysEx/Flex decode surface |

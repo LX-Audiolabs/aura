@@ -102,7 +102,7 @@ Products can override generated pages with `PluginLogic::remote_control_pages() 
 **WebCLAP (experimental):** wasm32 modules export `clap_entry`, `malloc`/`free`,
 and a growable function table for host callbacks. Author path:
 `aura_build::emit_webclap_link_args()` + `cargo aura build --web`. Headless DSP
-only (no GUI API on wasm32). Details: [`WEBCLAP.md`](../../WEBCLAP.md).
+only (no GUI API on wasm32). Details: [`WEBCLAP.md`](WEBCLAP.md).
 
 **Validator:** fresh Windows/debug runs of all five smoke plugins, validator
 0.4.2 via `cargo aura validate`: **0 failed** (2026-11-28). Per-plugin pass/skip

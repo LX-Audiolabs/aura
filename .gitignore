@@ -18,7 +18,7 @@ examples/*/.cargo
 # Personal agent config — contains email, never commit.
 AGENTS.md
 
-# Internal planning notes — local copies only; never publish.
+# Internal planning notes — local copies only; never publish (Forgejo hook also blocks docs/).
 docs/*
 /docs
 docs/

@@ -66,7 +66,7 @@ Same rule as Slint: one primary format, no kitchen-sink matrix.
 | **CLAP** | yes | yes | yes | Primary — always |
 | **VST3** | yes | yes | yes | Secondary |
 | **LV2** | WIP | — | — | Linux only, not product-ready |
-| **WebCLAP** | exp. (`wasm32`) | exp. | exp. | Headless DSP; see [`WEBCLAP.md`](WEBCLAP.md) |
+| **WebCLAP** | exp. (`wasm32`) | exp. | exp. | Headless DSP; see [`crates/aura-clap/WEBCLAP.md`](crates/aura-clap/WEBCLAP.md) |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 

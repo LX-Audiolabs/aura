@@ -18,7 +18,8 @@ Versioning: [SemVer](https://semver.org/).
     `Name.wclap/{module.wasm,index.html,LICENSE}` plus `Name.wclap.tar.gz`
     under `WEBCLAPINS` or `target/webclap/`.
   - In-tree smokes call the link helper from `build.rs`.
-  - Docs: `WEBCLAP.md`. Export proof: `tools/webclap-check.sh`.
+  - Docs: `crates/aura-clap/WEBCLAP.md` (research lives local in `docs/webclap-research.md`).
+    Export proof: `tools/webclap-check.sh`.
   - CI: wasm32 `cargo check` on smoke plugins + export table check.
 
 ### Changed

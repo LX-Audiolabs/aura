@@ -205,7 +205,7 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 ///
 /// Hosts need an exported function table (CLAP callbacks via funcref),
 /// `clap_entry`, and plugin-side `malloc`/`free` for host scratch buffers in
-/// linear memory. See `WEBCLAP.md`.
+/// linear memory. See crate `WEBCLAP.md`.
 pub const WEBCLAP_CDYLIB_LINK_ARGS: &[&str] = &[
     "--export-table",
     "--growable-table",
