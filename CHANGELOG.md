@@ -18,6 +18,9 @@ Versioning: [SemVer](https://semver.org/).
     analyzer **120** for Trim + Peak columns)
   - analyzer: Trim interactive; Peak L/R display-only (POLL readouts)
 - Docs: `docs/webclap.md` author steps; README / CLAP-GUIDE pointer.
+- **WebCLAP kit widgets:** `AuraPanel` choice / choiceRow / parameter row /
+  bool-toggle / meter (openDAW-shaped). smoke-gain: Bypass (`IS_BYPASS`, dry
+  through) + Peak meter (−60..0 dB → 0..1), panel width 120.
 
 ### Changed
 

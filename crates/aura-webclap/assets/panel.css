@@ -153,3 +153,113 @@ body {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+
+.column.labels,
+.column.choices {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding-top: 8px;
+}
+
+.column.meters {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  padding: 8px 2px 2px;
+}
+
+.parameter {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+  font-size: 8px;
+  line-height: 10px;
+  color: var(--label);
+}
+
+.parameter .name {
+  min-width: 3.5em;
+}
+
+.parameter .value {
+  color: var(--blue);
+  font-variant-numeric: tabular-nums;
+}
+
+.parameter.steps {
+  cursor: default;
+  touch-action: auto;
+}
+
+.choice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: default;
+}
+
+.choice .label {
+  font-size: 8px;
+  line-height: 10px;
+  color: var(--label);
+}
+
+.pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 3px;
+}
+
+.pills span {
+  font-size: 8px;
+  line-height: 10px;
+  padding: 1px 4px;
+  color: var(--value);
+  border: 1px solid hsla(197, 15%, 84%, 0.14);
+  cursor: default;
+}
+
+.pills span.on {
+  color: var(--label);
+  border-color: var(--blue);
+}
+
+.gap {
+  height: 6px;
+}
+
+.meter {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  cursor: default;
+}
+
+.meter .track {
+  width: 8px;
+  height: 120px;
+  background: hsla(197, 15%, 84%, 0.08);
+  position: relative;
+  overflow: hidden;
+}
+
+.meter .fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 0;
+  background: var(--blue);
+}
+
+.meter .label {
+  font-size: 8px;
+  line-height: 10px;
+  color: var(--label);
+}
