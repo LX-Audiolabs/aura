@@ -192,4 +192,18 @@ mod tests {
             out[0]
         );
     }
+
+    #[test]
+    fn gain_applies_when_bypass_off() {
+        let params = GainParams::default();
+        params.set_plain(1, 6.0);
+        params.set_plain(2, 0.0);
+        let out = render(&params, 0.5);
+        let want = 0.5 * 10.0f32.powf(6.0 / 20.0);
+        assert!(
+            (out[0] - want).abs() < 1e-5,
+            "expected {want}, got {}",
+            out[0]
+        );
+    }
 }

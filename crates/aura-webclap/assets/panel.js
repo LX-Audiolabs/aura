@@ -297,7 +297,7 @@ var AuraPanel = (() => {
     const row = (key) => {
       const p = param(key);
       const element = document.createElement("div");
-      element.className = "parameter";
+      element.className = p.kind === "steps" ? "parameter steps" : "parameter";
       const name = Object.assign(document.createElement("span"), { className: "name", textContent: p.label ?? "" });
       const valueEl = Object.assign(document.createElement("span"), { className: "value" });
       element.append(name, valueEl);
