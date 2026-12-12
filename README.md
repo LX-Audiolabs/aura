@@ -66,7 +66,7 @@ Same rule as Slint: one primary format, no kitchen-sink matrix.
 | **CLAP** | yes | yes | yes | Primary — always |
 | **VST3** | yes | yes | yes | Secondary |
 | **LV2** | WIP | — | — | Linux only, not product-ready |
-| **`WebCLAP`** | exp. (`wasm32`) | exp. | exp. | Headless DSP (`cargo aura build --web`); details in local `docs/webclap.md` |
+| **`WebCLAP`** | exp. (`wasm32`) | exp. | exp. | wasm32 CLAP + HTML panel (`cargo aura new --web`; `install --web`); local `docs/webclap.md` |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 
@@ -104,7 +104,7 @@ cargo install --path tools/cargo-aura --locked
 # 2) Point cargo-aura at the framework (path deps)
 export AURA_PATH="$(pwd)"          # PowerShell: $env:AURA_PATH = (Get-Location).Path
 
-# 3) Scaffold a plugin (CLAP always; add --vst3 / --lv2 if needed)
+# 3) Scaffold a plugin (CLAP always; add --vst3 / --lv2 if needed; --web for wasm32)
 #    kind: effect (default) | effect-mono | analyzer | instrument
 cargo aura new my-plugin
 cd my-plugin
@@ -153,9 +153,9 @@ cargo aura preview --no-watch         # one-shot render, no hot reload
 ### CLI reference
 
 ```bash
-cargo aura new <name> [--vst3] [--lv2] [--kind <k>]   # scaffold a plugin workspace
-cargo aura init [path] [--vst3] [--lv2] [--kind <k>]  # scaffold into an existing empty dir
-cargo aura add <name> [--vst3] [--lv2] [--kind <k>]   # add another plugin under plugins/<name>/
+cargo aura new <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]   # scaffold a plugin workspace
+cargo aura init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]  # scaffold into an existing empty dir
+cargo aura add <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]   # add another plugin under plugins/<name>/
 cargo aura add-ui <name>                              # shared Slint UI crate under crates/<name>/
 cargo aura build  [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [-plug <crate>…]
 cargo aura install [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [--hot] [-plug <crate>…]
@@ -169,7 +169,10 @@ cargo aura validate <path.clap>... [validator-options] # local clap-validator va
 ```
 
 `kinds`: `effect` (default) · `effect-mono` · `analyzer` · `instrument`. CLAP is always on;
-`--vst3` / `--lv2` add the extra format. `--backend gl` compiles FemtoVG+OpenGL and
+`--vst3` / `--lv2` add the extra format. `--web` / `--webclap` on `new`/`init`/`add` scaffolds
+a `WebCLAP` crate (`web_device_panel` + `web/index.html`, smoke-shaped Cargo). `install --web`
+fails if sources contain `web_device_panel` without `web/index.html` (headless: drop both).
+`--backend gl` compiles FemtoVG+OpenGL and
 installs `Name-gl.{clap,vst3,lv2}` (different host IDs); wgpu is the default. `install --hot` writes
 the `aura-hot` proxy (`Name.clap` + `Name.impl.*`) so `watch` can replace DSP under a loaded host.
 

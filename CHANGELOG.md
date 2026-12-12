@@ -7,6 +7,24 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **WebCLAP author path:** `cargo aura new|init|add --web` (alias `--webclap`)
+  scaffolds a wasm-ready plugin:
+  - smoke-shaped Cargo (`clap` default; Slint / `lx-aura-editor` optional behind
+    `backend-wgpu` / `backend-gl`)
+  - `build.rs` calls `aura_build::emit_webclap_link_args()`
+  - `web_device_panel()` + `web/index.html` (kit panel, `width_at_176` **70**;
+    analyzer **120** for Trim + Peak columns)
+  - analyzer: Trim interactive; Peak L/R display-only (POLL readouts)
+- Docs: `docs/webclap.md` author steps; README / CLAP-GUIDE pointer.
+
+### Changed
+
+- `cargo aura install --web` **fails** when `web_device_panel` appears in
+  `src/lib.rs` / `lib.rs` and `web/index.html` is missing (no stub). Headless
+  crates without that substring still get the stub pack.
+
 ## [0.18.0] - 2026-12-12
 
 ### Migration from 0.17.2

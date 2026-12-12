@@ -4,7 +4,7 @@
 //!   cargo install --path tools/cargo-aura --force
 //!
 //! Usage:
-//!   cargo aura new my-plugin
+//!   cargo aura new my-plugin [--web|--webclap]
 //!   cargo aura add other-plugin
 //!   cargo aura build [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
 //!   cargo aura install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
@@ -66,15 +66,19 @@ Usage:
   cargo aura <command> [options]
 
 Commands:
-  new <name> [--vst3] [--lv2] [--kind <k>]
+  new <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Scaffold a plugin project in ./<name>
                           (Slint + derive + aura.toml)
                           CLAP is always on; flags add VST3 / LV2 feature + export
+                          --web|--webclap: wasm-ready (smoke Cargo; optional Slint;
+                                 web_device_panel + web/index.html, width 70;
+                                 analyzer 120)
+                                 future: optional Slint-Wasm second window (not this CLI)
                           kinds: effect (default) | effect-mono | analyzer | instrument | note-effect
-  init [path] [--vst3] [--lv2] [--kind <k>]
+  init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Same scaffold, into an existing empty directory
                           (default: current dir; name comes from the dir name)
-  add <name> [--vst3] [--lv2] [--kind <k>]
+  add <name> [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Add another plugin under plugins/<name>/, append
                           [[plugin]] to aura.toml, and add the crate to
                           [workspace] members in Cargo.toml (re-open)
@@ -85,7 +89,7 @@ Commands:
                           (-plug builds each selected workspace member in turn)
                           --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
-                          --web|--webclap: wasm32 CLAP (headless DSP; no GUI)
+                          --web|--webclap: wasm32 CLAP (no desktop GUI; HTML panel if opted in)
                                  --release → profile release-webclap (panic=abort)
   install [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
@@ -93,6 +97,8 @@ Commands:
                           --release → target/release-plugin/
                           --hot: CLAP proxy + sibling .impl (see watch)
                           --web: Name.wclap/ + Name.wclap.tar.gz (module.wasm, index.html, LICENSE)
+                                 packs kit when web/index.html present; fails if
+                                 web_device_panel in lib.rs without that page; else stub
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
@@ -133,7 +139,7 @@ Ship matrix:
   CLAP  — Linux, Windows, macOS
   VST3  — Linux, Windows, macOS (native; not Wine)
   LV2   — Linux WIP (reduced subset; rust-lv2 has no macOS)
-  WebCLAP — wasm32 (headless DSP; experimental)
+  WebCLAP — wasm32 (experimental; HTML panel; Slint-Wasm 2nd window later)
 "
     );
 }
@@ -232,12 +238,13 @@ fn cmd_validate(args: &[String]) -> ExitCode {
 // new / init (shared engine: scaffold.rs)
 // ---------------------------------------------------------------------------
 
-/// Parse `--vst3` / `--lv2` / `--clap` / `--kind <k>` (or `--kind=<k>`).
-/// Returns extra formats (beyond the always-on CLAP), the kind, and the
-/// positional args.
-fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String>), String> {
+/// Parse `--vst3` / `--lv2` / `--clap` / `--web` / `--kind <k>` (or `--kind=<k>`).
+/// Returns extra formats (beyond the always-on CLAP), the kind, web mode, and
+/// the positional args.
+fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, bool, Vec<String>), String> {
     let mut formats: Vec<String> = Vec::new();
     let mut kind = Kind::Effect;
+    let mut web = false;
     let mut positional: Vec<String> = Vec::new();
     let mut i = 0;
     while i < args.len() {
@@ -250,6 +257,7 @@ fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String
                 }
             }
             "--clap" => {} // default anyway
+            "--web" | "--webclap" => web = true,
             "--kind" => {
                 i += 1;
                 let Some(v) = args.get(i) else {
@@ -262,16 +270,23 @@ fn parse_scaffold_args(args: &[String]) -> Result<(Vec<String>, Kind, Vec<String
             }
             _ if a.starts_with("--kind=") => kind = Kind::parse(&a["--kind=".len()..])?,
             _ if a.starts_with('-') => {
-                return Err(format!("unknown flag '{a}' (want --vst3 / --lv2 / --kind)"));
+                return Err(format!(
+                    "unknown flag '{a}' (want --vst3 / --lv2 / --web / --webclap / --kind)"
+                ));
             }
             _ => positional.push(a.clone()),
         }
         i += 1;
     }
-    Ok((formats, kind, positional))
+    Ok((formats, kind, web, positional))
 }
 
-fn make_spec(name: &str, formats: Vec<String>, kind: Kind) -> Result<ScaffoldSpec, String> {
+fn make_spec(
+    name: &str,
+    formats: Vec<String>,
+    kind: Kind,
+    web: bool,
+) -> Result<ScaffoldSpec, String> {
     if !scaffold::is_valid_crate_name(name) {
         return Err(format!(
             "'{name}' is not a valid Cargo package name (use snake_case / kebab-case letters)"
@@ -287,10 +302,17 @@ fn make_spec(name: &str, formats: Vec<String>, kind: Kind) -> Result<ScaffoldSpe
         formats,
         aura_root,
         kind,
+        web,
     })
 }
 
-fn print_scaffold_success(verb: &str, dest: &Path, cd: Option<&str>, formats: &[String]) {
+fn print_scaffold_success(
+    verb: &str,
+    dest: &Path,
+    cd: Option<&str>,
+    formats: &[String],
+    web: bool,
+) {
     let mut all: Vec<&str> = vec!["clap"];
     all.extend(formats.iter().map(String::as_str));
     let flags = all
@@ -308,10 +330,14 @@ fn print_scaffold_success(verb: &str, dest: &Path, cd: Option<&str>, formats: &[
     }
     println!("  cargo aura build {flags}");
     println!("  cargo aura install {flags} --release   # into host plugin paths");
+    if web {
+        println!("  cargo aura build --web");
+        println!("  cargo aura install --web --release   # wasm32 WebCLAP (.wclap)");
+    }
 }
 
 fn cmd_new(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -319,11 +345,15 @@ fn cmd_new(args: &[String]) -> ExitCode {
         }
     };
     if positional.len() > 1 {
-        eprintln!("usage: cargo aura new <name> [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura new <name> [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     }
     let Some(name) = positional.first() else {
-        eprintln!("usage: cargo aura new <name> [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura new <name> [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     };
 
@@ -333,7 +363,7 @@ fn cmd_new(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let spec = match make_spec(name, formats, kind) {
+    let spec = match make_spec(name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -347,14 +377,14 @@ fn cmd_new(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    print_scaffold_success("created", &dest, Some(name), &spec.formats);
+    print_scaffold_success("created", &dest, Some(name), &spec.formats, spec.web);
     ExitCode::SUCCESS
 }
 
 /// `cargo aura init [path]` — same scaffold as `new`, but into an existing
 /// empty directory (default: cwd). Package name comes from the dir name.
 fn cmd_init(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -362,7 +392,9 @@ fn cmd_init(args: &[String]) -> ExitCode {
         }
     };
     if positional.len() > 1 {
-        eprintln!("usage: cargo aura init [path] [--vst3] [--lv2] [--kind effect]");
+        eprintln!(
+            "usage: cargo aura init [path] [--vst3] [--lv2] [--web|--webclap] [--kind effect]"
+        );
         return ExitCode::FAILURE;
     }
 
@@ -394,7 +426,7 @@ fn cmd_init(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     };
 
-    let spec = match make_spec(&name, formats, kind) {
+    let spec = match make_spec(&name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -420,7 +452,7 @@ fn cmd_init(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    print_scaffold_success("initialized", &dest, cd.as_deref(), &spec.formats);
+    print_scaffold_success("initialized", &dest, cd.as_deref(), &spec.formats, spec.web);
     ExitCode::SUCCESS
 }
 
@@ -444,7 +476,7 @@ fn cargo_toml_with_member(member: &str) -> Result<(PathBuf, String, String), Str
 /// append `[[plugin]]` to the workspace `aura.toml`, and add the crate to
 /// `[workspace] members` in `Cargo.toml`.
 fn cmd_add(args: &[String]) -> ExitCode {
-    let (formats, kind, positional) = match parse_scaffold_args(args) {
+    let (formats, kind, web, positional) = match parse_scaffold_args(args) {
         Ok(v) => v,
         Err(e) => {
             eprintln!("error: {e}");
@@ -453,7 +485,7 @@ fn cmd_add(args: &[String]) -> ExitCode {
     };
     if positional.len() != 1 {
         eprintln!(
-            "usage: cargo aura add <name> [--vst3] [--lv2] [--kind {}]",
+            "usage: cargo aura add <name> [--vst3] [--lv2] [--web|--webclap] [--kind {}]",
             Kind::SUPPORTED
         );
         return ExitCode::FAILURE;
@@ -488,7 +520,7 @@ fn cmd_add(args: &[String]) -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let spec = match make_spec(name, formats, kind) {
+    let spec = match make_spec(name, formats, kind, web) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("error: {e}");
@@ -543,6 +575,10 @@ fn cmd_add(args: &[String]) -> ExitCode {
     println!("next:");
     println!("  cargo aura build {flags} -plug {name}");
     println!("  cargo aura install {flags} --release -plug {name}");
+    if spec.web {
+        println!("  cargo aura build --web -plug {name}");
+        println!("  cargo aura install --web --release -plug {name}");
+    }
     ExitCode::SUCCESS
 }
 
@@ -1384,7 +1420,7 @@ fn install_formats(
 ///
 /// Bundle: `module.wasm`, `index.html`, optional `panel.js`/`panel.css`, `LICENSE`.
 /// When the plugin crate has `web/index.html`, pack that page + kit assets;
-/// otherwise keep the headless stub page.
+/// else stub unless sources declare `web_device_panel` (then error).
 fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
@@ -1453,8 +1489,9 @@ fn find_plugin_crate_dir(name: &str) -> Option<PathBuf> {
 
 /// Pack wasm + page into an existing `bundle/` directory.
 ///
-/// If `plugin_dir/web/index.html` exists, copy it and kit `panel.js`/`panel.css`;
-/// else write the headless stub `index.html`.
+/// If `plugin_dir/web/index.html` exists, copy it and kit `panel.js`/`panel.css`.
+/// Else if sources declare `web_device_panel`, fail (no stub). Else write the
+/// headless stub `index.html`.
 fn pack_webclap_bundle(
     wasm_src: &Path,
     plugin_dir: &Path,
@@ -1476,16 +1513,30 @@ fn pack_webclap_bundle(
             }
             copy_replace(&src, &bundle.join(name))?;
         }
+    } else if webclap_sources_declare_panel(plugin_dir) {
+        return Err(format!(
+            "`{display}` declares web_device_panel but has no web/index.html — \
+             add web/index.html or drop web_device_panel for a headless stub pack"
+        ));
     } else {
-        eprintln!(
-            "warning: packing WebCLAP stub for `{display}` — no web/index.html; \
-             wasm may still advertise opendaw:device-panel if PluginLogic::web_device_panel() is set"
-        );
+        eprintln!("warning: packing WebCLAP stub for `{display}` — no web/index.html");
         fs::write(bundle.join("index.html"), webclap_stub_index_html(display))
             .map_err(|e| e.to_string())?;
     }
     write_webclap_license(bundle)?;
     Ok(())
+}
+
+/// True if `src/lib.rs` or crate-root `lib.rs` contains `web_device_panel`.
+fn webclap_sources_declare_panel(plugin_dir: &Path) -> bool {
+    for rel in ["src/lib.rs", "lib.rs"] {
+        if let Ok(src) = fs::read_to_string(plugin_dir.join(rel))
+            && src.contains("web_device_panel")
+        {
+            return true;
+        }
+    }
+    false
 }
 
 fn webclap_archive_name(display: &str) -> String {
@@ -2575,7 +2626,7 @@ struct BuildArgs {
     /// CLAP proxy + sibling `.impl` so watch can replace DSP while the host
     /// keeps `Name.clap` mapped.
     hot: bool,
-    /// `wasm32-unknown-unknown` CLAP (`WebCLAP`). Headless DSP only today.
+    /// `wasm32-unknown-unknown` CLAP (`WebCLAP`). HTML panel when `web_device_panel` opts in.
     web: bool,
     /// Plugins selected via `-plug <name> [<name> ...]`. Empty means
     /// "current crate" (legacy single-crate behaviour).
@@ -2890,6 +2941,29 @@ mod tests {
     }
 
     #[test]
+    fn parse_scaffold_args_web() {
+        let (formats, kind, web, pos) =
+            parse_scaffold_args(&["my-plug".into(), "--web".into()]).unwrap();
+        assert!(web);
+        assert_eq!(formats, [] as [String; 0]);
+        assert_eq!(kind, Kind::Effect);
+        assert_eq!(pos, vec!["my-plug"]);
+    }
+
+    #[test]
+    fn parse_scaffold_args_webclap_alias() {
+        let (_, _, web, _) = parse_scaffold_args(&["--webclap".into(), "x".into()]).unwrap();
+        assert!(web);
+    }
+
+    #[test]
+    fn parse_scaffold_args_unknown_mentions_web() {
+        let err = parse_scaffold_args(&["--nope".into()]).unwrap_err();
+        assert!(err.contains("--web"), "{err}");
+        assert!(err.contains("--webclap"), "{err}");
+    }
+
+    #[test]
     fn parse_build_args_formats_and_release() {
         let args = vec!["--clap".into(), "--vst3".into(), "--release".into()];
         let p = parse_build_args(&args).unwrap();
@@ -3023,9 +3097,10 @@ mod tests {
             "stub"
         ));
         let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(root.join("plugin")).unwrap();
+        fs::create_dir_all(root.join("plugin/src")).unwrap();
         fs::create_dir_all(root.join("kit")).unwrap();
         fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("plugin/src/lib.rs"), "fn process() {}\n").unwrap();
         fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
         fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
         fs::write(root.join("module.wasm"), b"\0asm").unwrap();
@@ -3049,6 +3124,43 @@ mod tests {
         );
         assert!(!bundle.join("panel.js").exists(), "stub must not copy kit");
         assert!(!bundle.join("panel.css").exists(), "stub must not copy kit");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_webclap_bundle_errors_when_panel_declared_without_web() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "fail-panel"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin/src")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(
+            root.join("plugin/src/lib.rs"),
+            "fn web_device_panel() -> Option<WebDevicePanel> { None }\n",
+        )
+        .unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Fail.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        let err = pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "FailPlug",
+        )
+        .unwrap_err();
+        assert!(err.contains("web_device_panel"), "{err}");
+        assert!(err.contains("web/index.html"), "{err}");
+        assert!(
+            !bundle.join("index.html").is_file(),
+            "must not write stub index.html"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 
