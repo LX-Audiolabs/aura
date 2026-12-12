@@ -1382,8 +1382,9 @@ fn install_formats(
 
 /// Package `{pkg}.wasm` as `{display}.wclap/` + `{display}.wclap.tar.gz`.
 ///
-/// Bundle contents (openDAW-shaped, headless stub):
-/// `module.wasm`, `index.html` (placeholder — no Webview UI yet), `LICENSE`.
+/// Bundle: `module.wasm`, `index.html`, optional `panel.js`/`panel.css`, `LICENSE`.
+/// When the plugin crate has `web/index.html`, pack that page + kit assets;
+/// otherwise keep the headless stub page.
 fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {
@@ -1410,10 +1411,10 @@ fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), St
         remove_path_all(&bundle)?;
     }
     fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
-    copy_replace(src, &bundle.join("module.wasm"))?;
-    fs::write(bundle.join("index.html"), webclap_stub_index_html(&display))
-        .map_err(|e| e.to_string())?;
-    write_webclap_license(&bundle)?;
+
+    let plugin_dir = find_plugin_crate_dir(pkg).unwrap_or_else(|| PathBuf::from("."));
+    let kit_dir = aura_root()?.join("crates/aura-webclap/assets");
+    pack_webclap_bundle(src, &plugin_dir, &kit_dir, &bundle, &display)?;
 
     let archive = dest_root.join(webclap_archive_name(&display));
     write_webclap_tar_gz(&bundle, &archive)?;
@@ -1423,12 +1424,71 @@ fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), St
     Ok(())
 }
 
+/// Resolve the plugin crate directory (cwd / `plugins/<name>` / workspace members).
+fn find_plugin_crate_dir(name: &str) -> Option<PathBuf> {
+    if let Ok(t) = fs::read_to_string("Cargo.toml")
+        && cargo_pkg_name(&t).as_deref() == Some(name)
+    {
+        return Some(PathBuf::from("."));
+    }
+    let by_conv = PathBuf::from(format!("plugins/{name}"));
+    if by_conv.join("Cargo.toml").is_file()
+        && let Ok(t) = fs::read_to_string(by_conv.join("Cargo.toml"))
+        && cargo_pkg_name(&t).as_deref() == Some(name)
+    {
+        return Some(by_conv);
+    }
+    if let Ok(ws) = fs::read_to_string("Cargo.toml") {
+        for member in workspace_members(&ws) {
+            let cargo = PathBuf::from(&member).join("Cargo.toml");
+            if let Ok(t) = fs::read_to_string(&cargo)
+                && cargo_pkg_name(&t).as_deref() == Some(name)
+            {
+                return Some(PathBuf::from(member));
+            }
+        }
+    }
+    None
+}
+
+/// Pack wasm + page into an existing `bundle/` directory.
+///
+/// If `plugin_dir/web/index.html` exists, copy it and kit `panel.js`/`panel.css`;
+/// else write the headless stub `index.html`.
+fn pack_webclap_bundle(
+    wasm_src: &Path,
+    plugin_dir: &Path,
+    kit_dir: &Path,
+    bundle: &Path,
+    display: &str,
+) -> Result<(), String> {
+    copy_replace(wasm_src, &bundle.join("module.wasm"))?;
+    let page = plugin_dir.join("web/index.html");
+    if page.is_file() {
+        copy_replace(&page, &bundle.join("index.html"))?;
+        for name in ["panel.js", "panel.css"] {
+            let src = kit_dir.join(name);
+            if !src.is_file() {
+                return Err(format!(
+                    "webclap kit missing {name} under {} — need crates/aura-webclap/assets",
+                    kit_dir.display()
+                ));
+            }
+            copy_replace(&src, &bundle.join(name))?;
+        }
+    } else {
+        fs::write(bundle.join("index.html"), webclap_stub_index_html(display))
+            .map_err(|e| e.to_string())?;
+    }
+    write_webclap_license(bundle)?;
+    Ok(())
+}
+
 fn webclap_archive_name(display: &str) -> String {
     format!("{display}.wclap.tar.gz")
 }
 
-/// Headless placeholder page so openDAW-shaped bundles have `index.html`.
-/// Real webview/frames UI is a later product path — not Slint.
+/// Headless placeholder when the plugin has no `web/index.html`.
 /// Local notes: `docs/webclap.md`.
 fn webclap_stub_index_html(display: &str) -> String {
     format!(
@@ -2901,6 +2961,88 @@ mod tests {
             !html.contains("<script src="),
             "no external scripts: {html}"
         );
+    }
+
+    #[test]
+    fn pack_webclap_bundle_copies_web_and_kit() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "real"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin/web")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(
+            root.join("plugin/web/index.html"),
+            "<html>real panel</html>\n",
+        )
+        .unwrap();
+        fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
+        fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Test.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "Test",
+        )
+        .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(bundle.join("index.html")).unwrap(),
+            "<html>real panel</html>\n"
+        );
+        assert_eq!(
+            fs::read_to_string(bundle.join("panel.js")).unwrap(),
+            "export const PAGE_POLL = 1;\n"
+        );
+        assert_eq!(
+            fs::read_to_string(bundle.join("panel.css")).unwrap(),
+            ":root{}\n"
+        );
+        assert_eq!(fs::read(bundle.join("module.wasm")).unwrap(), b"\0asm");
+        assert!(bundle.join("LICENSE").is_file());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_webclap_bundle_stubs_without_web() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "stub"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
+        fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Stub.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "StubPlug",
+        )
+        .unwrap();
+
+        let html = fs::read_to_string(bundle.join("index.html")).unwrap();
+        assert!(html.contains("StubPlug"), "{html}");
+        assert!(html.contains("headless") || html.contains("no UI"), "{html}");
+        assert!(!bundle.join("panel.js").exists(), "stub must not copy kit");
+        assert!(!bundle.join("panel.css").exists(), "stub must not copy kit");
+        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
