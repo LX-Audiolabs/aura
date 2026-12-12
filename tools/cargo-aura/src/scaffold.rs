@@ -284,6 +284,7 @@ dir = "%LOCALAPPDATA%\\Programs\\Common"
             &flags,
             &exports,
             spec.kind,
+            spec.web,
         ),
         Kind::Analyzer => analyzer_lib_rs(
             &display,
@@ -294,6 +295,7 @@ dir = "%LOCALAPPDATA%\\Programs\\Common"
             &flags,
             &exports,
             spec.kind,
+            spec.web,
         ),
         Kind::Instrument => instrument_lib_rs(
             &display,
@@ -304,6 +306,7 @@ dir = "%LOCALAPPDATA%\\Programs\\Common"
             &flags,
             &exports,
             spec.kind,
+            spec.web,
         ),
         Kind::NoteEffect => note_effect_lib_rs(
             &display,
@@ -313,6 +316,7 @@ dir = "%LOCALAPPDATA%\\Programs\\Common"
             &formats_doc,
             &flags,
             &exports,
+            spec.web,
         ),
     };
 
@@ -332,11 +336,138 @@ dir = "%LOCALAPPDATA%\\Programs\\Common"
     if spec.kind == Kind::Instrument {
         files.push((
             "src/editor.rs".to_string(),
-            instrument_editor_rs(&display, &struct_name, &params_name),
+            instrument_editor_rs(&display, &struct_name, &params_name, spec.web),
+        ));
+    }
+
+    if spec.web {
+        files.push((
+            "web/index.html".to_string(),
+            web_panel_html(&display, spec.kind),
         ));
     }
 
     files
+}
+
+fn slint_include_cfg(web: bool) -> &'static str {
+    if web {
+        "#[cfg(any(feature = \"backend-wgpu\", feature = \"backend-gl\"))]\n"
+    } else {
+        ""
+    }
+}
+
+fn editor_fn_cfg(web: bool) -> &'static str {
+    if web {
+        "    #[cfg(any(feature = \"backend-wgpu\", feature = \"backend-gl\"))]\n    "
+    } else {
+        "    "
+    }
+}
+
+fn arc_use(web: bool) -> &'static str {
+    if web { "" } else { "use std::sync::Arc;\n\n" }
+}
+
+fn editor_params_ty(web: bool) -> &'static str {
+    if web {
+        "std::sync::Arc<Self::Params>"
+    } else {
+        "Arc<Self::Params>"
+    }
+}
+
+fn web_device_panel_fn(web: bool) -> &'static str {
+    if web {
+        r#"
+    fn web_device_panel() -> Option<WebDevicePanel> {
+        Some(WebDevicePanel {
+            uri: "/index.html",
+            width_at_176: 70,
+        })
+    }
+"#
+    } else {
+        ""
+    }
+}
+
+fn bipolar_plain_param_js(key: &str, id: u32, label: &str, unit: &str) -> String {
+    format!(
+        r#"        {key}: {{
+          id: {id},
+          label: "{label}",
+          kind: "plain",
+          low: -24,
+          high: 24,
+          bipolar: true,
+          default: 0,
+          unit: " {unit}",
+          format: (v) => `${{v >= 0 ? "+" : ""}}${{v.toFixed(1)}} {unit}`,
+        }}"#
+    )
+}
+
+fn analyzer_peak_param_js(key: &str, id: u32, label: &str) -> String {
+    format!(
+        r#"        {key}: {{
+          id: {id},
+          label: "{label}",
+          kind: "plain",
+          low: 0,
+          high: 1,
+          default: 0,
+          format: (v) => v.toFixed(2),
+        }}"#
+    )
+}
+
+fn web_panel_html(display: &str, kind: Kind) -> String {
+    let (params_js, layout_js) = match kind {
+        Kind::Effect | Kind::EffectMono | Kind::Instrument => (
+            bipolar_plain_param_js("gain", 1, "Gain", "dB"),
+            r#"[{ large: "gain" }]"#,
+        ),
+        Kind::NoteEffect => (
+            bipolar_plain_param_js("transpose", 1, "Transpose", "st"),
+            r#"[{ large: "transpose" }]"#,
+        ),
+        Kind::Analyzer => (
+            format!(
+                "{},\n{},\n{}",
+                bipolar_plain_param_js("trim", 1, "Trim", "dB"),
+                analyzer_peak_param_js("peakL", 2, "Peak L"),
+                analyzer_peak_param_js("peakR", 3, "Peak R"),
+            ),
+            r#"[{ large: "trim" }, { readouts: ["peakL", "peakR"] }]"#,
+        ),
+    };
+    format!(
+        r#"<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{display}</title>
+  <link rel="stylesheet" href="./panel.css">
+  <script src="./panel.js"></script>
+</head>
+<body>
+  <div id="stage"></div>
+  <script>
+    AuraPanel.mount({{
+      width: 70,
+      params: {{
+{params_js}
+      }},
+      layout: {layout_js},
+    }});
+  </script>
+</body>
+</html>
+"#
+    )
 }
 
 fn effect_main_slint(display: &str) -> String {
@@ -541,10 +672,16 @@ fn effect_lib_rs(
     flags: &str,
     exports: &str,
     kind: Kind,
+    web: bool,
 ) -> String {
     let category = kind.plugin_category_rs();
     let bus = kind.bus_layouts_fn();
     let kind_doc = kind.kind_doc();
+    let slint_cfg = slint_include_cfg(web);
+    let editor_cfg = editor_fn_cfg(web);
+    let arc_use = arc_use(web);
+    let editor_params = editor_params_ty(web);
+    let panel = web_device_panel_fn(web);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -553,14 +690,12 @@ fn effect_lib_rs(
 //! cargo aura install {flags} --release
 //! ```
 
-use std::sync::Arc;
+{arc_use}use aura::prelude::*;
 
-use aura::prelude::*;
-
-slint::include_modules!();
+{slint_cfg}slint::include_modules!();
 
 // Generated by #[derive(Params)] — editor code never hardcodes raw IDs.
-use {params_name}ParamId as P;
+{slint_cfg}use {params_name}ParamId as P;
 
 // ---------------------------------------------------------------------------
 // Params
@@ -602,7 +737,7 @@ impl PluginLogic for {struct_name} {{
     }}
 
     fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {{}}
-
+{panel}
     fn process(
         _state: &mut Self::DspState,
         params: &Self::Params,
@@ -631,7 +766,7 @@ impl PluginLogic for {struct_name} {{
         ProcessStatus::Continue
     }}
 
-    fn editor(_params: Arc<Self::Params>) -> Option<Box<dyn Editor>> {{
+{editor_cfg}fn editor(_params: {editor_params}) -> Option<Box<dyn Editor>> {{
         // Editor skeleton: AuraSlintEditor::new(size, build, sync). @aura widgets; not @material.
         Some(
             aura_editor::AuraSlintEditor::new(
@@ -671,9 +806,15 @@ fn instrument_lib_rs(
     flags: &str,
     exports: &str,
     kind: Kind,
+    web: bool,
 ) -> String {
     let category = kind.plugin_category_rs();
     let kind_doc = kind.kind_doc();
+    let slint_cfg = slint_include_cfg(web);
+    let editor_cfg = editor_fn_cfg(web);
+    let arc_use = arc_use(web);
+    let editor_params = editor_params_ty(web);
+    let panel = web_device_panel_fn(web);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -682,14 +823,12 @@ fn instrument_lib_rs(
 //! cargo aura install {flags} --release
 //! ```
 
-use std::sync::Arc;
-
-use aura::dsp::envelope::Adsr;
+{arc_use}use aura::dsp::envelope::Adsr;
 use aura::dsp::oscillator::{{Oscillator, Waveform}};
 use aura::midi::midi_note_to_freq;
 use aura::prelude::*;
 
-mod editor;
+{slint_cfg}mod editor;
 
 use {params_name}ParamId as P;
 
@@ -783,7 +922,7 @@ impl PluginLogic for {struct_name} {{
         }}
         release_all(state, 0);
     }}
-
+{panel}
     fn process(
         state: &mut Self::DspState,
         params: &Self::Params,
@@ -849,7 +988,7 @@ impl PluginLogic for {struct_name} {{
         ProcessStatus::Continue
     }}
 
-    fn editor(params: Arc<Self::Params>) -> Option<Box<dyn Editor>> {{
+{editor_cfg}fn editor(params: {editor_params}) -> Option<Box<dyn Editor>> {{
         editor::create_editor(params)
     }}
 }}
@@ -949,8 +1088,9 @@ fn start_voice(v: &mut Voice, key: i16, tuning_semis: f32, sr: f32) {{
     )
 }
 
-fn instrument_editor_rs(display: &str, struct_name: &str, params_name: &str) -> String {
+fn instrument_editor_rs(display: &str, struct_name: &str, params_name: &str, web: bool) -> String {
     let _ = struct_name;
+    let slint_cfg = slint_include_cfg(web);
     format!(
         r#"//! {display} editor.
 
@@ -961,7 +1101,7 @@ use aura_editor::AuraSlintEditor;
 
 use crate::{{{params_name} as Params, {params_name}ParamId as P}};
 
-slint::include_modules!();
+{slint_cfg}slint::include_modules!();
 
 pub fn create_editor(_params: Arc<Params>) -> Option<Box<dyn Editor>> {{
     // Editor skeleton: AuraSlintEditor::new(size, build, sync). @aura widgets; not @material.
@@ -999,9 +1139,15 @@ fn analyzer_lib_rs(
     flags: &str,
     exports: &str,
     kind: Kind,
+    web: bool,
 ) -> String {
     let category = kind.plugin_category_rs();
     let kind_doc = kind.kind_doc();
+    let slint_cfg = slint_include_cfg(web);
+    let editor_cfg = editor_fn_cfg(web);
+    let arc_use = arc_use(web);
+    let editor_params = editor_params_ty(web);
+    let panel = web_device_panel_fn(web);
     format!(
         r#"//! {display} — AURA {kind_doc} ({formats_doc} via `aura-*` wrappers).
 //!
@@ -1012,11 +1158,9 @@ fn analyzer_lib_rs(
 //! cargo aura install {flags} --release
 //! ```
 
-use std::sync::Arc;
+{arc_use}use aura::prelude::*;
 
-use aura::prelude::*;
-
-slint::include_modules!();
+{slint_cfg}slint::include_modules!();
 
 use {params_name}ParamId as P;
 
@@ -1064,7 +1208,7 @@ impl PluginLogic for {struct_name} {{
     }}
 
     fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {{}}
-
+{panel}
     fn process(
         _state: &mut Self::DspState,
         params: &Self::Params,
@@ -1103,7 +1247,7 @@ impl PluginLogic for {struct_name} {{
         ProcessStatus::Continue
     }}
 
-    fn editor(_params: Arc<Self::Params>) -> Option<Box<dyn Editor>> {{
+{editor_cfg}fn editor(_params: {editor_params}) -> Option<Box<dyn Editor>> {{
         // Editor skeleton: AuraSlintEditor::new(size, build, sync). @aura widgets; not @material.
         Some(
             aura_editor::AuraSlintEditor::new(
@@ -1217,7 +1361,13 @@ fn note_effect_lib_rs(
     formats_doc: &str,
     flags: &str,
     exports: &str,
+    web: bool,
 ) -> String {
+    let slint_cfg = slint_include_cfg(web);
+    let editor_cfg = editor_fn_cfg(web);
+    let arc_use = arc_use(web);
+    let editor_params = editor_params_ty(web);
+    let panel = web_device_panel_fn(web);
     format!(
         r#"//! {display} — AURA note effect ({formats_doc} via `aura-*` wrappers).
 //!
@@ -1229,13 +1379,11 @@ fn note_effect_lib_rs(
 //! cargo aura install {flags} --release
 //! ```
 
-use std::sync::Arc;
+{arc_use}use aura::prelude::*;
 
-use aura::prelude::*;
+{slint_cfg}slint::include_modules!();
 
-slint::include_modules!();
-
-use {params_name}ParamId as P;
+{slint_cfg}use {params_name}ParamId as P;
 
 // ---------------------------------------------------------------------------
 // Params
@@ -1281,7 +1429,7 @@ impl PluginLogic for {struct_name} {{
     }}
 
     fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {{}}
-
+{panel}
     fn process(
         _state: &mut Self::DspState,
         params: &Self::Params,
@@ -1332,7 +1480,7 @@ impl PluginLogic for {struct_name} {{
         ProcessStatus::Continue
     }}
 
-    fn editor(_params: Arc<Self::Params>) -> Option<Box<dyn Editor>> {{
+{editor_cfg}fn editor(_params: {editor_params}) -> Option<Box<dyn Editor>> {{
         // Editor skeleton: AuraSlintEditor::new(size, build, sync). @aura widgets; not @material.
         Some(
             aura_editor::AuraSlintEditor::new(
@@ -1810,6 +1958,106 @@ mod tests {
             build.contains("aura_build::compile") && !build.contains("emit_webclap_link_args"),
             "{build}"
         );
+    }
+
+    fn web_spec(name: &str, kind: Kind) -> ScaffoldSpec {
+        let mut s = spec(name, &[]);
+        s.kind = kind;
+        s.web = true;
+        s
+    }
+
+    const WEB_KINDS: [Kind; 5] = [
+        Kind::Effect,
+        Kind::EffectMono,
+        Kind::Analyzer,
+        Kind::Instrument,
+        Kind::NoteEffect,
+    ];
+
+    #[test]
+    fn web_scaffold_emits_panel_page() {
+        for kind in WEB_KINDS {
+            let out = files(&web_spec("web-plug", kind));
+            let paths: Vec<&str> = out.iter().map(|(p, _)| p.as_str()).collect();
+            assert!(paths.contains(&"web/index.html"), "{kind:?} {paths:?}");
+            let html = file(&out, "web/index.html");
+            assert!(
+                html.contains("./panel.js") && html.contains("./panel.css"),
+                "{html}"
+            );
+            assert!(html.contains("kind: \"plain\""), "{html}");
+            assert!(html.contains("AuraPanel.mount"), "{html}");
+            match kind {
+                Kind::NoteEffect => {
+                    assert!(html.contains("label: \"Transpose\""), "{html}");
+                    assert!(html.contains("large: \"transpose\""), "{html}");
+                }
+                Kind::Analyzer => {
+                    assert!(html.contains("label: \"Trim\""), "{html}");
+                    assert!(html.contains("large: \"trim\""), "{html}");
+                }
+                Kind::Effect | Kind::EffectMono | Kind::Instrument => {
+                    assert!(html.contains("label: \"Gain\""), "{html}");
+                    assert!(html.contains("large: \"gain\""), "{html}");
+                }
+            }
+            let lib = file(&out, "src/lib.rs");
+            assert!(lib.contains("fn web_device_panel()"), "{lib}");
+            assert!(lib.contains("uri: \"/index.html\""), "{lib}");
+            let slint_src = if kind == Kind::Instrument {
+                file(&out, "src/editor.rs")
+            } else {
+                lib
+            };
+            assert!(
+                slint_src.contains(
+                    "#[cfg(any(feature = \"backend-wgpu\", feature = \"backend-gl\"))]\nslint::include_modules!()"
+                ),
+                "{slint_src}"
+            );
+            assert!(
+                lib.contains(
+                    "#[cfg(any(feature = \"backend-wgpu\", feature = \"backend-gl\"))]\n    fn editor"
+                ),
+                "{lib}"
+            );
+        }
+        let out = files(&spec("web-plug", &[]));
+        let paths: Vec<&str> = out.iter().map(|(p, _)| p.as_str()).collect();
+        assert!(!paths.contains(&"web/index.html"), "{paths:?}");
+        let lib = file(&out, "src/lib.rs");
+        assert!(!lib.contains("web_device_panel"), "{lib}");
+        assert!(lib.contains("slint::include_modules!();"), "{lib}");
+        assert!(
+            !lib.contains("#[cfg(any(feature = \"backend-wgpu\", feature = \"backend-gl\"))]"),
+            "{lib}"
+        );
+    }
+
+    #[test]
+    fn analyzer_web_page_has_trim_not_peak_knobs() {
+        let out = files(&web_spec("peak-view", Kind::Analyzer));
+        let html = file(&out, "web/index.html");
+        assert!(html.contains("label: \"Trim\""), "{html}");
+        assert!(html.contains("id: 1"), "{html}");
+        assert!(html.contains("large: \"trim\""), "{html}");
+        assert!(html.contains("Peak L") && html.contains("id: 2"), "{html}");
+        assert!(html.contains("Peak R") && html.contains("id: 3"), "{html}");
+        assert!(html.contains("readouts:"), "{html}");
+        assert!(!html.contains("large: \"peak"), "{html}");
+        assert!(!html.contains("knobs:"), "{html}");
+    }
+
+    #[test]
+    fn web_device_panel_width_70() {
+        for kind in WEB_KINDS {
+            let out = files(&web_spec("w70", kind));
+            let lib = file(&out, "src/lib.rs");
+            assert!(lib.contains("width_at_176: 70"), "{kind:?} {lib}");
+            let html = file(&out, "web/index.html");
+            assert!(html.contains("width: 70"), "{kind:?} {html}");
+        }
     }
 
     #[test]

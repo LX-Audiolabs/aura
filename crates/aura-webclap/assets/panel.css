@@ -79,6 +79,15 @@ body {
   padding: 2px 0;
 }
 
+.column.readouts {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 15px;
+}
+
 .cell {
   display: grid;
   justify-items: center;
@@ -127,4 +136,20 @@ body {
 
 .control.active .label {
   visibility: hidden;
+}
+
+.control.readout-only {
+  cursor: default;
+  touch-action: auto;
+  min-width: 0;
+  align-items: flex-start;
+}
+
+.control.readout-only .value {
+  color: var(--blue);
+  font-size: 8px;
+  line-height: 10px;
+  height: 10px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }

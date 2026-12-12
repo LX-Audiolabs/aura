@@ -219,6 +219,23 @@ var AuraPanel = (() => {
       return element;
     };
 
+    /** POLL/status text only — no BEGIN/SET/END, no hover. */
+    const statusReadout = (key) => {
+      const p = param(key);
+      const element = document.createElement("div");
+      element.className = "control readout-only";
+      const label = Object.assign(document.createElement("div"), {
+        className: "label",
+        textContent: p.label ?? "",
+      });
+      const value = Object.assign(document.createElement("div"), { className: "value" });
+      element.append(label, value);
+      views.push(() => {
+        value.textContent = text(key, get(key));
+      });
+      return element;
+    };
+
     const layout = (columns, group) => {
       for (const column of columns) {
         const cells = document.createElement("div");
@@ -236,6 +253,11 @@ var AuraPanel = (() => {
           cells.className = "column stack";
           for (const [key, size] of column.stack) {
             cells.append(knob(key, SIZES[size] ?? SIZES.M));
+          }
+        } else if (column.readouts !== undefined) {
+          cells.className = "column readouts";
+          for (const key of column.readouts) {
+            cells.append(statusReadout(key));
           }
         }
         group.append(cells);
