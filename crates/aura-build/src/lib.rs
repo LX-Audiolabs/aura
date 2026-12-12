@@ -7,6 +7,7 @@
 //! ```rust,ignore
 //! // build.rs
 //! fn main() {
+//!     aura_build::emit_webclap_link_args();
 //!     aura_build::compile("ui/main.slint").unwrap();
 //! }
 //! ```
@@ -194,4 +195,49 @@ fn write_if_changed(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
         return Ok(());
     }
     fs::write(path, bytes)
+}
+
+// ---------------------------------------------------------------------------
+// WebCLAP (wasm32 cdylib)
+// ---------------------------------------------------------------------------
+
+/// rustc cdylib link args for a `WebCLAP` `module.wasm`.
+///
+/// Hosts need an exported function table (CLAP callbacks via funcref),
+/// `clap_entry`, and plugin-side `malloc`/`free` for host scratch buffers in
+/// linear memory. See `WEBCLAP.md`.
+pub const WEBCLAP_CDYLIB_LINK_ARGS: &[&str] = &[
+    "--export-table",
+    "--growable-table",
+    "--export=clap_entry",
+    "--export=malloc",
+    "--export=free",
+];
+
+/// Emit [`WEBCLAP_CDYLIB_LINK_ARGS`] when building for `wasm32`.
+///
+/// No-op on other targets. Call from every plugin `build.rs` that should ship
+/// as `WebCLAP` (safe next to native-only builds).
+pub fn emit_webclap_link_args() {
+    if std::env::var("CARGO_CFG_TARGET_ARCH").as_deref() != Ok("wasm32") {
+        return;
+    }
+    for arg in WEBCLAP_CDYLIB_LINK_ARGS {
+        println!("cargo:rustc-cdylib-link-arg={arg}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::WEBCLAP_CDYLIB_LINK_ARGS;
+
+    #[test]
+    fn webclap_link_args_export_required_symbols() {
+        let joined = WEBCLAP_CDYLIB_LINK_ARGS.join(" ");
+        assert!(joined.contains("--export-table"), "{joined}");
+        assert!(joined.contains("--growable-table"), "{joined}");
+        assert!(joined.contains("--export=clap_entry"), "{joined}");
+        assert!(joined.contains("--export=malloc"), "{joined}");
+        assert!(joined.contains("--export=free"), "{joined}");
+    }
 }

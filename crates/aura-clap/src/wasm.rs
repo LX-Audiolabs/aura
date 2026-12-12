@@ -1,4 +1,4 @@
-//! WebCLAP heap helpers. Host scratch buffers live in plugin linear memory.
+//! `WebCLAP` heap helpers. Host scratch buffers live in plugin linear memory.
 //!
 //! `malloc`/`free` are exported only on `wasm32`. The helpers are compiled
 //! everywhere so native tests can cover alignment and the size header.
@@ -36,7 +36,7 @@ pub(crate) unsafe fn wasm_alloc(size: usize) -> *mut u8 {
 
 /// Free a pointer from [`wasm_alloc`]. `null` is a no-op.
 ///
-/// shortcut: no canary — host must pass malloc results only (WebCLAP contract).
+/// shortcut: no canary — host must pass malloc results only (`WebCLAP` contract).
 /// Upgrade if a host double-frees or passes interior pointers.
 pub(crate) unsafe fn wasm_dealloc(ptr: *mut u8) {
     if ptr.is_null() {

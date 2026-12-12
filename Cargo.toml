@@ -102,5 +102,16 @@ codegen-units = 1
 strip = "symbols"
 debug = false
 
+# WebCLAP ship path (`cargo aura build --web --release`).
+# Size-biased: opt-level=s + thin LTO + strip. Same panic=unwind as native.
+# Artifacts: target/wasm32-unknown-unknown/release-webclap/.
+[profile.release-webclap]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false
+
 [profile.shell]
 inherits = "release"

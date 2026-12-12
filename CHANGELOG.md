@@ -7,6 +7,26 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **WebCLAP (experimental):** wasm32 CLAP modules for headless DSP.
+  - `aura_build::emit_webclap_link_args()` / `WEBCLAP_CDYLIB_LINK_ARGS` export
+    `clap_entry`, `malloc`/`free`, and a growable function table on wasm32.
+  - `cargo aura build|install --web` → target `wasm32-unknown-unknown`, features
+    `clap` only (`--no-default-features`). Release uses profile `release-webclap`
+    (`opt-level=s`). Install packs `Name.wclap/module.wasm` under `WEBCLAPINS`
+    or `target/webclap/`.
+  - In-tree smokes call the link helper from `build.rs`.
+  - Docs: `WEBCLAP.md`. Export proof: `tools/webclap-check.sh`.
+  - CI: wasm32 `cargo check` on smoke plugins; optional export table check.
+
+### Changed
+
+- `PluginLogic::load_preset_from_file` default rejects filesystem paths on
+  `wasm32` (no host FS). Use factory presets or `load_state_with_context`.
+- CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32` (headless until a web UI
+  path exists).
+
 ## [0.17.2] - 2026-12-10
 
 ### Migration from 0.17.1

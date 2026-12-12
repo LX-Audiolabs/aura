@@ -2716,6 +2716,14 @@ fn scale_physical_to_logical(pw: u32, ph: u32, host_scale: f64) -> (u32, u32) {
 }
 
 fn platform_window_api() -> &'static CStr {
+    // WebCLAP is headless for now (no webview API wired). Prefer nothing
+    // over claiming a native windowing API the wasm host cannot parent.
+    #[cfg(target_arch = "wasm32")]
+    {
+        // Empty CStr — gui_is_api_supported compares equality and fails.
+        c""
+    }
+    #[cfg(not(target_arch = "wasm32"))]
     if cfg!(target_os = "windows") {
         CLAP_WINDOW_API_WIN32
     } else if cfg!(target_os = "macos") {

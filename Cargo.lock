@@ -5576,6 +5576,7 @@ name = "smoke-aux"
 version = "0.17.2"
 dependencies = [
  "lx-aura",
+ "lx-aura-build",
 ]
 
 [[package]]
@@ -5593,6 +5594,7 @@ name = "smoke-midi-fx"
 version = "0.17.2"
 dependencies = [
  "lx-aura",
+ "lx-aura-build",
 ]
 
 [[package]]
@@ -5600,6 +5602,7 @@ name = "smoke-sidechain"
 version = "0.17.2"
 dependencies = [
  "lx-aura",
+ "lx-aura-build",
 ]
 
 [[package]]
@@ -5607,6 +5610,7 @@ name = "smoke-synth"
 version = "0.17.2"
 dependencies = [
  "lx-aura",
+ "lx-aura-build",
 ]
 
 [[package]]

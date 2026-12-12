@@ -18,5 +18,8 @@ lv2 = ["lx-aura/lv2"]
 [dependencies]
 lx-aura = { workspace = true }
 
+[build-dependencies]
+lx-aura-build = { workspace = true }
+
 [lints]
 workspace = true

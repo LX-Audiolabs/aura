@@ -10,9 +10,13 @@ Build-script helper for AURA + Slint plugins.
 ```rust
 // build.rs
 fn main() {
+    aura_build::emit_webclap_link_args(); // no-op off wasm32
     aura_build::compile("ui/main.slint").unwrap();
 }
 ```
+
+`emit_webclap_link_args` exports `clap_entry` / `malloc` / `free` for WebCLAP.
+See [`WEBCLAP.md`](../../WEBCLAP.md).
 
 ```slint
 import { Knob, AuraTheme } from "@aura";

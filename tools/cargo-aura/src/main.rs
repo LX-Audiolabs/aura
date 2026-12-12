@@ -6,8 +6,8 @@
 //! Usage:
 //!   cargo aura new my-plugin
 //!   cargo aura add other-plugin
-//!   cargo aura build [--clap|--vst3|--lv2] [--backend wgpu|gl]
-//!   cargo aura install [--clap|--vst3|--lv2] [--backend wgpu|gl]
+//!   cargo aura build [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
+//!   cargo aura install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl]
 //!   cargo aura preview [-plug <name> | path] [--no-watch]
 //!   cargo aura watch [--clap|--vst3|--lv2] [--release] [-plug …] [--no-install]
 //!   cargo aura run [-plug <name> | path.clap] [aura-host-args…]
@@ -80,16 +80,19 @@ Commands:
                           [workspace] members in Cargo.toml (re-open)
   add-ui <name>           Scaffold a shared Slint UI crate under crates/<name>/
                           (minimal theme + barrel; add to workspace members)
-  build [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]
+  build [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]
                           cargo build with format feature(s)
                           (-plug builds each selected workspace member in turn)
                           --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
-  install [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
+                          --web: wasm32-unknown-unknown CLAP (headless DSP; no GUI)
+                                 --release → profile release-webclap
+  install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
                           (-plug installs each selected plugin in turn)
                           --release → target/release-plugin/
                           --hot: CLAP proxy + sibling .impl (see watch)
+                          --web: Name.wclap/module.wasm under WEBCLAPINS or target/webclap/
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
@@ -130,6 +133,7 @@ Ship matrix:
   CLAP  — Linux, Windows, macOS
   VST3  — Linux, Windows, macOS (native; not Wine)
   LV2   — Linux WIP (reduced subset; rust-lv2 has no macOS)
+  WebCLAP — wasm32 (headless DSP; experimental)
 "
     );
 }
@@ -1048,7 +1052,14 @@ fn cmd_watch(args: &[String]) -> ExitCode {
 fn rebuild_args(p: &BuildArgs) -> Vec<String> {
     let mut a = Vec::new();
     for f in &p.formats {
+        // --web already implies clap; avoid duplicating --clap in rebuild lines.
+        if p.web && f == "clap" {
+            continue;
+        }
         a.push(format!("--{f}"));
+    }
+    if p.web {
+        a.push("--web".into());
     }
     if p.release {
         a.push("--release".into());
@@ -1147,14 +1158,14 @@ fn cmd_build(args: &[String]) -> ExitCode {
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!(
-                "usage: cargo aura build [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]] [cargo options]"
+                "usage: cargo aura build [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]] [cargo options]"
             );
             return ExitCode::FAILURE;
         }
     };
 
-    if parsed.formats.is_empty() {
-        eprintln!("note: no --clap/--vst3/--lv2; building default features");
+    if parsed.formats.is_empty() && !parsed.web {
+        eprintln!("note: no --clap/--vst3/--lv2/--web; building default features");
     }
 
     if parsed.plugins.is_empty() {
@@ -1163,6 +1174,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
             &parsed.formats,
             parsed.backend,
             parsed.release,
+            parsed.web,
             &parsed.rest,
         )
     } else {
@@ -1172,6 +1184,7 @@ fn cmd_build(args: &[String]) -> ExitCode {
                 &parsed.formats,
                 parsed.backend,
                 parsed.release,
+                parsed.web,
                 &parsed.rest,
             ) != ExitCode::SUCCESS
             {
@@ -1187,25 +1200,34 @@ fn build_one(
     features: &[String],
     backend: Option<RendererBackend>,
     release: bool,
+    web: bool,
     rest: &[String],
 ) -> ExitCode {
     let mut cmd = Command::new("cargo");
     cmd.arg("build");
-    cmd.args(cargo_profile_args(release));
+    cmd.args(cargo_profile_args(release, web));
     if let Some(p) = plugin {
         cmd.arg("-p").arg(p);
     }
-    cmd.args(cargo_feature_args(features, backend));
+    cmd.args(cargo_feature_args(features, backend, web));
+    if web && !rest_has_target(rest) {
+        cmd.arg("--target").arg(WEBCLAP_TARGET);
+    }
     cmd.args(rest);
 
+    let profile_note = if web && release {
+        "--profile release-webclap "
+    } else if release {
+        "--profile release-plugin "
+    } else if web {
+        "--target wasm32-unknown-unknown "
+    } else {
+        ""
+    };
     eprintln!(
         "--- cargo build {}{}---",
         plugin.map_or(String::new(), |p| format!("-p {p} ")),
-        if release {
-            "--profile release-plugin "
-        } else {
-            ""
-        }
+        profile_note
     );
     match cmd.status() {
         Ok(s) if s.success() => ExitCode::SUCCESS,
@@ -1217,27 +1239,36 @@ fn build_one(
     }
 }
 
+fn rest_has_target(rest: &[String]) -> bool {
+    rest.iter()
+        .any(|a| a == "--target" || a.starts_with("--target="))
+}
+
 fn cmd_install(args: &[String]) -> ExitCode {
     let parsed = match parse_build_args(args) {
         Ok(p) => p,
         Err(e) => {
             eprintln!("error: {e}");
             eprintln!(
-                "usage: cargo aura install --clap|--vst3|--lv2 [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
+                "usage: cargo aura install --clap|--vst3|--lv2|--web [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
             );
             return ExitCode::FAILURE;
         }
     };
 
-    if parsed.formats.is_empty() {
+    if parsed.formats.is_empty() && !parsed.web {
         eprintln!(
-            "usage: cargo aura install --clap|--vst3|--lv2 [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
+            "usage: cargo aura install --clap|--vst3|--lv2|--web [--backend wgpu|gl] [--release] [-plug <crate> [<crate>...]]"
         );
         return ExitCode::FAILURE;
     }
 
-    let profile = cargo_profile_dir(parsed.release);
-    let target_dir = project_target_dir();
+    let profile = cargo_profile_dir(parsed.release, parsed.web);
+    let target_dir = if parsed.web {
+        project_target_dir().join(WEBCLAP_TARGET)
+    } else {
+        project_target_dir()
+    };
 
     // If no `-plug` is given, install every plugin declared in aura.toml.
     // Fall back to legacy single-crate behaviour only when there is no aura.toml
@@ -1248,6 +1279,9 @@ fn cmd_install(args: &[String]) -> ExitCode {
             // Legacy single-crate behaviour: build the current crate.
             let mut build_args: Vec<String> =
                 parsed.formats.iter().map(|f| format!("--{f}")).collect();
+            if parsed.web {
+                build_args.push("--web".into());
+            }
             if parsed.release {
                 build_args.push("--release".into());
             }
@@ -1272,6 +1306,7 @@ fn cmd_install(args: &[String]) -> ExitCode {
                 &parsed.formats,
                 parsed.backend,
                 parsed.hot,
+                parsed.web,
             );
         }
         workspace_plugins
@@ -1283,6 +1318,9 @@ fn cmd_install(args: &[String]) -> ExitCode {
         let mut build_args = vec!["-plug".to_string(), plugin.clone()];
         for f in &parsed.formats {
             build_args.push(format!("--{f}"));
+        }
+        if parsed.web {
+            build_args.push("--web".into());
         }
         if parsed.release {
             build_args.push("--release".into());
@@ -1302,6 +1340,7 @@ fn cmd_install(args: &[String]) -> ExitCode {
             &parsed.formats,
             parsed.backend,
             parsed.hot,
+            parsed.web,
         ) != ExitCode::SUCCESS
         {
             return ExitCode::FAILURE;
@@ -1317,7 +1356,15 @@ fn install_formats(
     features: &[String],
     backend: Option<RendererBackend>,
     hot: bool,
+    web: bool,
 ) -> ExitCode {
+    if web {
+        if let Err(e) = install_webclap(pkg, target_dir, profile) {
+            eprintln!("install --web for {pkg}: {e}");
+            return ExitCode::FAILURE;
+        }
+        return ExitCode::SUCCESS;
+    }
     for feat in features {
         let res = match feat.as_str() {
             "clap" => install_clap(pkg, target_dir, profile, backend, hot),
@@ -1331,6 +1378,48 @@ fn install_formats(
         }
     }
     ExitCode::SUCCESS
+}
+
+/// Package `{pkg}.wasm` as `{display}.wclap/module.wasm` (`WebCLAP` bundle layout).
+fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
+    let dir = target_dir.join(profile);
+    if !dir.is_dir() {
+        return Err(format!("no build dir {}", dir.display()));
+    }
+    let crate_name = pkg.replace('-', "_");
+    let candidates = find_plugin_artifacts(&dir)?;
+    let src = candidates
+        .iter()
+        .find(|p| artifact_stem(p) == Some(crate_name.as_str()))
+        .ok_or_else(|| {
+            format!(
+                "no built .wasm for `{pkg}` in {} — crate-type cdylib + `cargo aura build --web` first",
+                dir.display()
+            )
+        })?;
+
+    let display = plugin_display_name(pkg);
+    let dest_root = resolve_webclap_install_dir();
+    let bundle = dest_root.join(format!("{display}.wclap"));
+    if bundle.exists() {
+        remove_path_all(&bundle)?;
+    }
+    fs::create_dir_all(&bundle).map_err(|e| e.to_string())?;
+    let dest = bundle.join("module.wasm");
+    copy_replace(src, &dest)?;
+    println!("installed {}", dest.display());
+    Ok(())
+}
+
+fn resolve_webclap_install_dir() -> PathBuf {
+    if let Ok(p) = env::var("WEBCLAPINS") {
+        return PathBuf::from(p);
+    }
+    if let Ok(p) = env::var("WEBCLAP_PATH") {
+        return PathBuf::from(p);
+    }
+    // Local default: next to target/ so CI/dev builds stay in-tree.
+    project_target_dir().join("webclap")
 }
 
 fn install_clap(
@@ -2215,7 +2304,10 @@ fn find_plugin_artifacts(dir: &Path) -> Result<Vec<PathBuf>, String> {
         if matches!(ext.as_deref(), Some("d" | "rlib" | "rmeta")) {
             continue;
         }
-        if matches!(ext.as_deref(), Some("clap" | "dll" | "so" | "dylib")) {
+        if matches!(
+            ext.as_deref(),
+            Some("clap" | "dll" | "so" | "dylib" | "wasm")
+        ) {
             // Heuristic: skip known non-plugin names
             let lower = name.to_ascii_lowercase();
             if lower.contains("cargo_aura")
@@ -2329,6 +2421,8 @@ struct BuildArgs {
     /// CLAP proxy + sibling `.impl` so watch can replace DSP while the host
     /// keeps `Name.clap` mapped.
     hot: bool,
+    /// `wasm32-unknown-unknown` CLAP (`WebCLAP`). Headless DSP only today.
+    web: bool,
     /// Plugins selected via `-plug <name> [<name> ...]`. Empty means
     /// "current crate" (legacy single-crate behaviour).
     plugins: Vec<String>,
@@ -2340,9 +2434,15 @@ struct BuildArgs {
 
 /// Directory under `target/` for `--release` plugin builds.
 const RELEASE_PLUGIN_PROFILE: &str = "release-plugin";
+/// `WebCLAP` release profile (`cargo aura build --web --release`).
+const RELEASE_WEBCLAP_PROFILE: &str = "release-webclap";
+/// Cargo target triple for `WebCLAP` modules.
+const WEBCLAP_TARGET: &str = "wasm32-unknown-unknown";
 
-fn cargo_profile_dir(release: bool) -> &'static str {
-    if release {
+fn cargo_profile_dir(release: bool, web: bool) -> &'static str {
+    if release && web {
+        RELEASE_WEBCLAP_PROFILE
+    } else if release {
         RELEASE_PLUGIN_PROFILE
     } else {
         "debug"
@@ -2350,14 +2450,32 @@ fn cargo_profile_dir(release: bool) -> &'static str {
 }
 
 fn is_release_profile(profile: &str) -> bool {
-    profile == "release" || profile == RELEASE_PLUGIN_PROFILE
+    profile == "release" || profile == RELEASE_PLUGIN_PROFILE || profile == RELEASE_WEBCLAP_PROFILE
 }
 
-/// `--release` → cargo `--profile release-plugin` plus inline profile so
-/// external plugin workspaces (no AURA root Cargo.toml profiles) still build.
-fn cargo_profile_args(release: bool) -> Vec<String> {
+/// `--release` → cargo `--profile release-plugin` (or `release-webclap` with
+/// `--web`) plus inline profile so external plugin workspaces still build.
+fn cargo_profile_args(release: bool, web: bool) -> Vec<String> {
     if !release {
         return Vec::new();
+    }
+    if web {
+        return vec![
+            "--profile".into(),
+            RELEASE_WEBCLAP_PROFILE.into(),
+            "--config".into(),
+            "profile.release-webclap.inherits=\"release\"".into(),
+            "--config".into(),
+            "profile.release-webclap.opt-level=\"s\"".into(),
+            "--config".into(),
+            "profile.release-webclap.lto=\"thin\"".into(),
+            "--config".into(),
+            "profile.release-webclap.codegen-units=1".into(),
+            "--config".into(),
+            "profile.release-webclap.strip=\"symbols\"".into(),
+            "--config".into(),
+            "profile.release-webclap.debug=false".into(),
+        ];
     }
     vec![
         "--profile".into(),
@@ -2377,7 +2495,11 @@ fn cargo_profile_args(release: bool) -> Vec<String> {
     ]
 }
 
-fn cargo_feature_args(formats: &[String], backend: Option<RendererBackend>) -> Vec<String> {
+fn cargo_feature_args(
+    formats: &[String],
+    backend: Option<RendererBackend>,
+    web: bool,
+) -> Vec<String> {
     let mut feats: Vec<String> = formats.to_vec();
     if let Some(backend) = backend {
         // `--backend gl` uses --no-default-features, so keep clap if the caller
@@ -2387,11 +2509,15 @@ fn cargo_feature_args(formats: &[String], backend: Option<RendererBackend>) -> V
         }
         feats.push(backend.feature().into());
     }
+    if web && feats.is_empty() {
+        feats.push("clap".into());
+    }
     if feats.is_empty() {
         return Vec::new();
     }
     let joined = feats.join(",");
-    if backend == Some(RendererBackend::Gl) {
+    // WebCLAP and GL both drop defaults (native GUI backends stay off).
+    if web || backend == Some(RendererBackend::Gl) {
         vec!["--no-default-features".into(), "--features".into(), joined]
     } else {
         vec!["--features".into(), joined]
@@ -2414,6 +2540,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
     let mut formats = Vec::new();
     let mut release = false;
     let mut hot = false;
+    let mut web = false;
     let mut plugins = Vec::new();
     let mut backend = None;
     let mut rest = Vec::new();
@@ -2425,6 +2552,7 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
             "--clap" => formats.push("clap".into()),
             "--vst3" => formats.push("vst3".into()),
             "--lv2" => formats.push("lv2".into()),
+            "--web" => web = true,
             "--release" => release = true,
             "--hot" => hot = true,
             "--backend" => {
@@ -2461,10 +2589,26 @@ fn parse_build_args(args: &[String]) -> Result<BuildArgs, String> {
         i += 1;
     }
 
+    if web {
+        if hot {
+            return Err("--web and --hot cannot be combined".into());
+        }
+        if backend.is_some() {
+            return Err("--web has no native renderer backend (headless DSP)".into());
+        }
+        if formats.iter().any(|f| f == "vst3" || f == "lv2") {
+            return Err("--web is CLAP-only (drop --vst3/--lv2)".into());
+        }
+        if !formats.iter().any(|f| f == "clap") {
+            formats.push("clap".into());
+        }
+    }
+
     Ok(BuildArgs {
         formats,
         release,
         hot,
+        web,
         plugins,
         backend,
         rest,
@@ -2601,13 +2745,16 @@ mod tests {
 
     #[test]
     fn release_maps_to_release_plugin_profile() {
-        assert_eq!(cargo_profile_dir(false), "debug");
-        assert_eq!(cargo_profile_dir(true), "release-plugin");
+        assert_eq!(cargo_profile_dir(false, false), "debug");
+        assert_eq!(cargo_profile_dir(true, false), "release-plugin");
+        assert_eq!(cargo_profile_dir(true, true), "release-webclap");
+        assert_eq!(cargo_profile_dir(false, true), "debug");
         assert!(is_release_profile("release-plugin"));
+        assert!(is_release_profile("release-webclap"));
         assert!(is_release_profile("release"));
         assert!(!is_release_profile("debug"));
 
-        let args = cargo_profile_args(true);
+        let args = cargo_profile_args(true, false);
         assert!(
             args.windows(2)
                 .any(|w| w[0] == "--profile" && w[1] == "release-plugin")
@@ -2616,7 +2763,48 @@ mod tests {
             args.iter()
                 .any(|a| a.contains("profile.release-plugin.lto"))
         );
-        assert_eq!(cargo_profile_args(false), [] as [String; 0]);
+        assert_eq!(cargo_profile_args(false, false), [] as [String; 0]);
+
+        let web = cargo_profile_args(true, true);
+        assert!(
+            web.windows(2)
+                .any(|w| w[0] == "--profile" && w[1] == "release-webclap")
+        );
+        assert!(web.iter().any(|a| a.contains("opt-level=\"s\"")), "{web:?}");
+    }
+
+    #[test]
+    fn parse_build_args_web() {
+        let p = parse_build_args(&[
+            "--web".into(),
+            "--release".into(),
+            "-plug".into(),
+            "smoke-gain".into(),
+        ])
+        .unwrap();
+        assert!(p.web);
+        assert!(p.release);
+        assert_eq!(p.formats, vec!["clap"]);
+        assert_eq!(p.plugins, vec!["smoke-gain"]);
+        assert!(p.backend.is_none());
+    }
+
+    #[test]
+    fn parse_build_args_web_rejects_vst3() {
+        let err = parse_build_args(&["--web".into(), "--vst3".into()]).unwrap_err();
+        assert!(err.contains("CLAP-only"), "{err}");
+    }
+
+    #[test]
+    fn parse_build_args_web_rejects_backend() {
+        let err = parse_build_args(&["--web".into(), "--backend".into(), "gl".into()]).unwrap_err();
+        assert!(err.contains("headless"), "{err}");
+    }
+
+    #[test]
+    fn parse_build_args_web_rejects_hot() {
+        let err = parse_build_args(&["--web".into(), "--hot".into()]).unwrap_err();
+        assert!(err.contains("--hot"), "{err}");
     }
 
     #[test]
@@ -2727,7 +2915,7 @@ mod tests {
 
     #[test]
     fn cargo_feature_args_gl_disables_defaults() {
-        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Gl));
+        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Gl), false);
         assert_eq!(
             args,
             vec!["--no-default-features", "--features", "clap,backend-gl"]
@@ -2736,23 +2924,29 @@ mod tests {
 
     #[test]
     fn cargo_feature_args_wgpu_keeps_defaults() {
-        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Wgpu));
+        let args = cargo_feature_args(&["clap".into()], Some(RendererBackend::Wgpu), false);
         assert_eq!(args, vec!["--features", "clap,backend-wgpu"]);
     }
 
     #[test]
     fn cargo_feature_args_none_is_formats_only() {
-        let args = cargo_feature_args(&["clap".into(), "vst3".into()], None);
+        let args = cargo_feature_args(&["clap".into(), "vst3".into()], None, false);
         assert_eq!(args, vec!["--features", "clap,vst3"]);
     }
 
     #[test]
     fn cargo_feature_args_gl_without_format_keeps_clap() {
-        let args = cargo_feature_args(&[], Some(RendererBackend::Gl));
+        let args = cargo_feature_args(&[], Some(RendererBackend::Gl), false);
         assert_eq!(
             args,
             vec!["--no-default-features", "--features", "clap,backend-gl"]
         );
+    }
+
+    #[test]
+    fn cargo_feature_args_web_is_headless_clap() {
+        let args = cargo_feature_args(&["clap".into()], None, true);
+        assert_eq!(args, vec!["--no-default-features", "--features", "clap"]);
     }
 
     #[test]

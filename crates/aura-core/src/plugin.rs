@@ -138,15 +138,30 @@ pub trait PluginLogic: 'static {
     /// Default: read bytes then [`Self::load_state_with_context`] with
     /// [`StateContext::Preset`].
     ///
+    /// On `wasm32` the default rejects filesystem paths — browsers have no
+    /// host FS. Hosts should use factory presets or feed bytes through
+    /// [`Self::load_state_with_context`] instead.
+    ///
     /// # Errors
     ///
     /// Returns an error if the file cannot be read or is not a valid state blob.
     fn load_preset_from_file(params: &Self::Params, path: &std::path::Path) -> Result<(), String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        if Self::load_state_with_context(params, StateContext::Preset, &bytes) {
-            Ok(())
-        } else {
-            Err("not a valid state blob".into())
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (params, path);
+            return Err(
+                "preset file load unavailable on wasm32 (no host filesystem); use factory presets or load_state_with_context"
+                    .into(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            if Self::load_state_with_context(params, StateContext::Preset, &bytes) {
+                Ok(())
+            } else {
+                Err("not a valid state blob".into())
+            }
         }
     }
 

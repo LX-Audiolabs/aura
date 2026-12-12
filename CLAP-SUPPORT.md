@@ -38,7 +38,7 @@ named hooks belong to `PluginLogic`.
 | state | Supported | Project context through shared codec/custom hooks; short stream reads/writes handled | Four state hook tests; validator reproducibility cases |
 | state-context/2 | Supported | Opt-in `state_context_supported()`; Project/Preset/Duplicate passed to hooks | Dispatch source; no duplicate/project-reload host matrix yet |
 | preset-load/2 (+ compat ID) | Supported | FILE via `load_preset_from_file`; PLUGIN via factory key; hook errors propagated | Factory-blob hook test; validator preset cases |
-| gui | Partial | Only when editor exists; embedded Win32/Cocoa/X11, scale/resize via editor; floating windows rejected | Scale tests; historical UI smoke; no fresh cross-platform GUI test |
+| gui | Partial | Only when editor exists; embedded Win32/Cocoa/X11, scale/resize via editor; floating windows rejected. **wasm32:** no GUI API claimed (WebCLAP headless) | Scale tests; historical UI smoke; no fresh cross-platform GUI test |
 | tuning/2 (draft) | Partial | Opt-in `supports_tuning`; host tuning pool/event registry, offsets and filtering; needs a cooperating host | Implementation in [tuning.rs](crates/aura-clap/src/tuning.rs); dedicated host proof not recorded |
 | param-indication (+ compat ID) | Supported | Main-thread `on_param_mapping` / `on_param_automation`; product supplies its UI state | Callback source; dedicated host proof not recorded |
 | context-menu (+ compat ID) | Partial | Opt-in plugin action entries for parameter/global targets; no general menu-tree author model | Three context-menu builder/target tests |
@@ -53,7 +53,7 @@ passing validator run is not proof of allocation-free processing.
 
 | Capability | Status | Limits / evidence |
 |------------|--------|-------------------|
-| Plugin factory and entry | Supported | One plugin descriptor per export; factory validation exercises enumeration/creation and invalid IDs |
+| Plugin factory and entry | Supported | One plugin descriptor per export; factory validation exercises enumeration/creation and invalid IDs. **WebCLAP (exp.):** same `clap_entry` + wasm `malloc`/`free` — see [`WEBCLAP.md`](WEBCLAP.md) |
 | Preset-discovery factory/2 (+ compat ID) | Partial | Non-empty `factory_presets()` enables bundled PLUGIN locations; not a filesystem preset catalog. [Source](crates/aura-clap/src/preset_load.rs) |
 | Native notes, expressions, per-note modulation | Supported | `ProcessContext.notes` / `notes_out`; voice allocation/application remains product logic. NOTE_END output and mirror-priority tests exist |
 | MIDI 1 / MIDI 2 | Partial | Raw MIDI/UMP and output queues; native MIDI 2 input/output tests exist. No arbitrary multi-port API; no full typed SysEx/Flex decode surface |

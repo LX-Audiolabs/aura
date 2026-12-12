@@ -66,6 +66,7 @@ Same rule as Slint: one primary format, no kitchen-sink matrix.
 | **CLAP** | yes | yes | yes | Primary — always |
 | **VST3** | yes | yes | yes | Secondary |
 | **LV2** | WIP | — | — | Linux only, not product-ready |
+| **WebCLAP** | exp. (`wasm32`) | exp. | exp. | Headless DSP; see [`WEBCLAP.md`](WEBCLAP.md) |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 
@@ -156,8 +157,8 @@ cargo aura new <name> [--vst3] [--lv2] [--kind <k>]   # scaffold a plugin worksp
 cargo aura init [path] [--vst3] [--lv2] [--kind <k>]  # scaffold into an existing empty dir
 cargo aura add <name> [--vst3] [--lv2] [--kind <k>]   # add another plugin under plugins/<name>/
 cargo aura add-ui <name>                              # shared Slint UI crate under crates/<name>/
-cargo aura build  [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…]
-cargo aura install [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [--hot] [-plug <crate>…]
+cargo aura build  [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [-plug <crate>…]
+cargo aura install [--clap|--vst3|--lv2|--web] [--backend wgpu|gl] [--release] [--hot] [-plug <crate>…]
 cargo aura watch  [--clap|--vst3|--lv2] [--backend wgpu|gl] [--release] [-plug <crate>…] [--no-install] [--hot]
 cargo aura preview [path] [--component N] [--no-watch]
 cargo aura run [-plug <name> | path.clap] […]        # aura-host: load .clap, audio, MIDI, GUI
