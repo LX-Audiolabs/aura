@@ -24,6 +24,7 @@ backend-gl = []
 [dependencies]
 lx-aura-core = { workspace = true }
 lx-aura-params = { workspace = true }
+lx-aura-webclap = { workspace = true }
 clap-sys = "0.6"
 
 [package.metadata.docs.rs]

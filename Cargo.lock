@@ -3397,6 +3397,7 @@ dependencies = [
  "clap-sys",
  "lx-aura-core",
  "lx-aura-params",
+ "lx-aura-webclap",
 ]
 
 [[package]]

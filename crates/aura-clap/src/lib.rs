@@ -70,10 +70,14 @@ use clap_sys::ext::context_menu::{
     clap_context_menu_builder, clap_context_menu_entry, clap_context_menu_target,
     clap_plugin_context_menu,
 };
+use clap_sys::ext::draft::param_hovered::{CLAP_EXT_PARAM_HOVERED, clap_host_param_hovered};
 use clap_sys::ext::draft::tuning::CLAP_EXT_TUNING;
+use clap_sys::ext::draft::webview::{CLAP_EXT_WEBVIEW, clap_host_webview, clap_plugin_webview};
+#[cfg(target_arch = "wasm32")]
+use clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW;
 use clap_sys::ext::gui::{
-    CLAP_EXT_GUI, CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_X11, clap_host_gui,
-    clap_plugin_gui, clap_window,
+    CLAP_EXT_GUI, CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_X11,
+    clap_gui_resize_hints, clap_host_gui, clap_plugin_gui, clap_window,
 };
 use clap_sys::ext::latency::{CLAP_EXT_LATENCY, clap_host_latency, clap_plugin_latency};
 use clap_sys::ext::note_name::{CLAP_EXT_NOTE_NAME, clap_plugin_note_name};
@@ -100,7 +104,7 @@ use clap_sys::ext::render::{
     CLAP_EXT_RENDER, CLAP_RENDER_OFFLINE, CLAP_RENDER_REALTIME, clap_plugin_render,
     clap_plugin_render_mode,
 };
-use clap_sys::ext::state::{CLAP_EXT_STATE, clap_plugin_state};
+use clap_sys::ext::state::{CLAP_EXT_STATE, clap_host_state, clap_plugin_state};
 use clap_sys::ext::state_context::{
     CLAP_EXT_STATE_CONTEXT, CLAP_STATE_CONTEXT_FOR_DUPLICATE, CLAP_STATE_CONTEXT_FOR_PRESET,
     CLAP_STATE_CONTEXT_FOR_PROJECT, clap_plugin_state_context,
@@ -133,6 +137,7 @@ use clap_sys::version::CLAP_VERSION;
 mod preset_load;
 mod tuning;
 mod wasm;
+mod webclap_panel;
 
 #[cfg(test)]
 mod process_tests;
@@ -252,6 +257,7 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
     let desc = descriptor::<L>();
     let tuning_state = tuning::TuningState::new(host);
 
+    let (web_w, web_h) = web_panel_preferred_size::<L>();
     let instance = Box::new(Instance::<L> {
         host,
         params,
@@ -270,6 +276,9 @@ unsafe extern "C" fn factory_create_plugin<L: PluginLogic>(
         tail_cache: AtomicU32::new(0),
         process_mode: AtomicU8::new(encode_process_mode(ProcessMode::Realtime)),
         has_editor: AtomicBool::new(false),
+        has_web_panel: AtomicBool::new(false),
+        web_gui_w: AtomicU32::new(web_w),
+        web_gui_h: AtomicU32::new(web_h),
         scratch: ProcessScratch::new(),
         tuning_state,
         tuning_pool_changed: AtomicBool::new(false),
@@ -347,7 +356,28 @@ fn descriptor<L: PluginLogic>() -> &'static clap_plugin_descriptor {
             desc: unsafe { std::mem::zeroed() },
         }));
 
-        storage.feature_ptrs = vec![feature.as_ptr(), ptr::null()];
+        let mut feature_ptrs = vec![feature.as_ptr()];
+        // Device-panel features only on wasm builds that opt in.
+        if cfg!(target_arch = "wasm32")
+            && let Some(panel) = L::web_device_panel()
+        {
+            let panel_feat = Box::leak(
+                CString::new(webclap_panel::OPENDAW_FEATURE_DEVICE_PANEL)
+                    .unwrap_or_default()
+                    .into_boxed_c_str(),
+            );
+            let width_feat = Box::leak(
+                CString::new(webclap_panel::opendaw_device_panel_width_feature(
+                    panel.width_at_176,
+                ))
+                .unwrap_or_default()
+                .into_boxed_c_str(),
+            );
+            feature_ptrs.push(panel_feat.as_ptr());
+            feature_ptrs.push(width_feat.as_ptr());
+        }
+        feature_ptrs.push(ptr::null());
+        storage.feature_ptrs = feature_ptrs;
         storage.desc = clap_plugin_descriptor {
             clap_version: CLAP_VERSION,
             id: storage.id.as_ptr(),
@@ -362,6 +392,17 @@ fn descriptor<L: PluginLogic>() -> &'static clap_plugin_descriptor {
         };
         &storage.desc
     })
+}
+
+fn web_panel_preferred_size<L: PluginLogic>() -> (u32, u32) {
+    match L::web_device_panel() {
+        Some(p) => (p.width_at_176.max(1), webclap_panel::OPENDAW_PANEL_HEIGHT),
+        None => (1, 1),
+    }
+}
+
+fn wants_web_panel<L: PluginLogic>() -> bool {
+    cfg!(target_arch = "wasm32") && L::web_device_panel().is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -449,6 +490,11 @@ pub(crate) struct Instance<L: PluginLogic> {
     process_mode: AtomicU8,
     /// Set in `plugin_init`; `get_extension` reads this instead of the editor cell.
     has_editor: AtomicBool,
+    /// wasm32 + `web_device_panel()` opt-in; claims webview GUI without Slint editor.
+    has_web_panel: AtomicBool,
+    /// Current webview window size (logical), when `has_web_panel`.
+    web_gui_w: AtomicU32,
+    web_gui_h: AtomicU32,
     /// Audio-thread scratch — reserved in `activate`, reused every `process`.
     scratch: ProcessScratch,
     /// CLAP `clap.tuning/2` host state (event space + active tuning ids).
@@ -676,8 +722,11 @@ unsafe extern "C" fn plugin_init<L: PluginLogic>(plugin: *const clap_plugin) -> 
     };
     // GUI factory runs on the main thread; gui.create only checks presence.
     inst.editor = L::editor(Arc::clone(&inst.params));
+    let web = wants_web_panel::<L>();
+    inst.has_web_panel.store(web, Ordering::Relaxed);
+    // Advertise clap.gui when Slint editor or wasm web panel is present.
     inst.has_editor
-        .store(inst.editor.is_some(), Ordering::Relaxed);
+        .store(inst.editor.is_some() || web, Ordering::Relaxed);
     true
 }
 
@@ -1847,11 +1896,27 @@ unsafe extern "C" fn plugin_get_extension<L: PluginLogic>(
         return preset_load::preset_load_ext::<L>() as *const _ as *const c_void;
     }
     if id == CLAP_EXT_GUI {
-        // No GUI extension when the plugin has no editor.
+        // No GUI extension when the plugin has neither Slint editor nor web panel.
         let has_editor = unsafe { Instance::<L>::from_plugin(plugin) }
             .is_some_and(|inst| inst.has_editor.load(Ordering::Relaxed));
         if has_editor {
             return gui_ext::<L>() as *const _ as *const c_void;
+        }
+        return ptr::null();
+    }
+    if id == CLAP_EXT_WEBVIEW {
+        let has_web = unsafe { Instance::<L>::from_plugin(plugin) }
+            .is_some_and(|inst| inst.has_web_panel.load(Ordering::Relaxed));
+        if has_web {
+            return webview_ext::<L>() as *const _ as *const c_void;
+        }
+        return ptr::null();
+    }
+    if id.to_bytes() == webclap_panel::OPENDAW_EXT_DEVICE_PANEL.as_bytes() {
+        let has_web = unsafe { Instance::<L>::from_plugin(plugin) }
+            .is_some_and(|inst| inst.has_web_panel.load(Ordering::Relaxed));
+        if has_web {
+            return device_panel_ext::<L>() as *const _ as *const c_void;
         }
         return ptr::null();
     }
@@ -2715,21 +2780,27 @@ fn scale_physical_to_logical(pw: u32, ph: u32, host_scale: f64) -> (u32, u32) {
     (lw, lh)
 }
 
-fn platform_window_api() -> &'static CStr {
-    // WebCLAP is headless for now (no webview API wired). Prefer nothing
-    // over claiming a native windowing API the wasm host cannot parent.
+fn platform_window_api<L: PluginLogic>() -> &'static CStr {
     #[cfg(target_arch = "wasm32")]
     {
-        // Empty CStr — gui_is_api_supported compares equality and fails.
-        c""
+        if L::web_device_panel().is_some() {
+            CLAP_WINDOW_API_WEBVIEW
+        } else {
+            // Headless wasm — empty CStr so is_api_supported fails.
+            c""
+        }
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if cfg!(target_os = "windows") {
-        CLAP_WINDOW_API_WIN32
-    } else if cfg!(target_os = "macos") {
-        CLAP_WINDOW_API_COCOA
-    } else {
-        CLAP_WINDOW_API_X11
+    {
+        // Shared `<L>` signature with wasm; desktop ignores web-panel opt-in.
+        let _ = L::web_device_panel();
+        if cfg!(target_os = "windows") {
+            CLAP_WINDOW_API_WIN32
+        } else if cfg!(target_os = "macos") {
+            CLAP_WINDOW_API_COCOA
+        } else {
+            CLAP_WINDOW_API_X11
+        }
     }
 }
 
@@ -2743,7 +2814,7 @@ fn gui_ext<L: PluginLogic>() -> &'static clap_plugin_gui {
         set_scale: Some(gui_set_scale::<L>),
         get_size: Some(gui_get_size::<L>),
         can_resize: Some(gui_can_resize::<L>),
-        get_resize_hints: Some(gui_get_resize_hints),
+        get_resize_hints: Some(gui_get_resize_hints::<L>),
         adjust_size: Some(gui_adjust_size::<L>),
         set_size: Some(gui_set_size::<L>),
         set_parent: Some(gui_set_parent::<L>),
@@ -2765,7 +2836,8 @@ unsafe extern "C" fn gui_is_api_supported<L: PluginLogic>(
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
-    inst.editor.is_some() && unsafe { CStr::from_ptr(api) } == platform_window_api()
+    let has_gui = inst.editor.is_some() || inst.has_web_panel.load(Ordering::Relaxed);
+    has_gui && unsafe { CStr::from_ptr(api) } == platform_window_api::<L>()
 }
 
 unsafe extern "C" fn gui_get_preferred_api<L: PluginLogic>(
@@ -2774,12 +2846,12 @@ unsafe extern "C" fn gui_get_preferred_api<L: PluginLogic>(
     is_floating: *mut bool,
 ) -> bool {
     let supported =
-        unsafe { gui_is_api_supported::<L>(plugin, platform_window_api().as_ptr(), false) };
+        unsafe { gui_is_api_supported::<L>(plugin, platform_window_api::<L>().as_ptr(), false) };
     if !supported || api.is_null() || is_floating.is_null() {
         return false;
     }
     unsafe {
-        *api = platform_window_api().as_ptr();
+        *api = platform_window_api::<L>().as_ptr();
         *is_floating = false;
     }
     true
@@ -2829,12 +2901,19 @@ unsafe extern "C" fn gui_get_size<L: PluginLogic>(
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
-    let Some(editor) = inst.editor.as_mut() else {
-        return false;
-    };
     if width.is_null() || height.is_null() {
         return false;
     }
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        unsafe {
+            *width = inst.web_gui_w.load(Ordering::Relaxed);
+            *height = inst.web_gui_h.load(Ordering::Relaxed);
+        }
+        return true;
+    }
+    let Some(editor) = inst.editor.as_mut() else {
+        return false;
+    };
     let (w, h) = editor.size();
     // Editor size is logical layout points. CLAP hosts on Win/Linux size the
     // embed frame in physical pixels = logical × set_scale (default 1.0).
@@ -2850,16 +2929,39 @@ unsafe extern "C" fn gui_get_size<L: PluginLogic>(
 }
 
 unsafe extern "C" fn gui_can_resize<L: PluginLogic>(plugin: *const clap_plugin) -> bool {
-    unsafe { Instance::<L>::from_plugin(plugin) }
-        .and_then(|inst| inst.editor.as_ref())
-        .is_some_and(|editor| editor.can_resize())
+    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        return false;
+    };
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        return true;
+    }
+    inst.editor.as_ref().is_some_and(|editor| editor.can_resize())
 }
 
-unsafe extern "C" fn gui_get_resize_hints(
-    _plugin: *const clap_plugin,
-    _hints: *mut clap_sys::ext::gui::clap_gui_resize_hints,
+unsafe extern "C" fn gui_get_resize_hints<L: PluginLogic>(
+    plugin: *const clap_plugin,
+    hints: *mut clap_gui_resize_hints,
 ) -> bool {
-    false
+    if hints.is_null() {
+        return false;
+    }
+    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        return false;
+    };
+    if !inst.has_web_panel.load(Ordering::Relaxed) {
+        return false;
+    }
+    let Some(panel) = L::web_device_panel() else {
+        return false;
+    };
+    unsafe {
+        (*hints).can_resize_horizontally = true;
+        (*hints).can_resize_vertically = true;
+        (*hints).preserve_aspect_ratio = true;
+        (*hints).aspect_ratio_width = panel.width_at_176.max(1);
+        (*hints).aspect_ratio_height = webclap_panel::OPENDAW_PANEL_HEIGHT;
+    }
+    true
 }
 
 unsafe extern "C" fn gui_adjust_size<L: PluginLogic>(
@@ -2872,6 +2974,22 @@ unsafe extern "C" fn gui_adjust_size<L: PluginLogic>(
     };
     if width.is_null() || height.is_null() {
         return false;
+    }
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        let Some(panel) = L::web_device_panel() else {
+            return false;
+        };
+        let panel_w = f64::from(panel.width_at_176.max(1));
+        let panel_h = f64::from(webclap_panel::OPENDAW_PANEL_HEIGHT);
+        let (req_w, req_h) = unsafe { (*width, *height) };
+        let wanted = (f64::from(req_w.max(1)) / panel_w)
+            .min(f64::from(req_h.max(1)) / panel_h)
+            .clamp(0.5, 4.0);
+        unsafe {
+            *width = (panel_w * wanted).round().max(1.0) as u32;
+            *height = (panel_h * wanted).round().max(1.0) as u32;
+        }
+        return true;
     }
     let scale = inst.host_scale();
     let Some(editor) = inst.editor.as_mut() else {
@@ -2900,6 +3018,16 @@ unsafe extern "C" fn gui_set_size<L: PluginLogic>(
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        let mut w = width;
+        let mut h = height;
+        if !unsafe { gui_adjust_size::<L>(plugin, &mut w, &mut h) } {
+            return false;
+        }
+        inst.web_gui_w.store(w, Ordering::Relaxed);
+        inst.web_gui_h.store(h, Ordering::Relaxed);
+        return true;
+    }
     // Host → physical; Editor::set_size is logical (same as size()).
     let (lw, lh) = gui_host_px_to_logical(width, height, inst.host_scale());
     let Some(editor) = inst.editor.as_mut() else {
@@ -2915,6 +3043,10 @@ unsafe extern "C" fn gui_set_parent<L: PluginLogic>(
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
+    // Host owns the webview iframe; parenting is a no-op success.
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        return true;
+    }
     let Some(editor) = inst.editor.as_mut() else {
         return false;
     };
@@ -2971,6 +3103,9 @@ unsafe extern "C" fn gui_show<L: PluginLogic>(plugin: *const clap_plugin) -> boo
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        return true;
+    }
     let Some(editor) = inst.editor.as_mut() else {
         return false;
     };
@@ -2982,11 +3117,169 @@ unsafe extern "C" fn gui_hide<L: PluginLogic>(plugin: *const clap_plugin) -> boo
     let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
         return false;
     };
+    if inst.has_web_panel.load(Ordering::Relaxed) {
+        return true;
+    }
     let Some(editor) = inst.editor.as_mut() else {
         return false;
     };
     editor.hide();
     true
+}
+
+// ---------------------------------------------------------------------------
+// webview + openDAW device-panel (wasm opt-in)
+// ---------------------------------------------------------------------------
+
+#[repr(C)]
+struct OpendawPluginDevicePanel {
+    get_uri: Option<
+        unsafe extern "C" fn(plugin: *const clap_plugin, uri: *mut c_char, uri_capacity: u32) -> i32,
+    >,
+    get_width: Option<
+        unsafe extern "C" fn(plugin: *const clap_plugin, height: u32, width: *mut u32) -> bool,
+    >,
+}
+
+fn webview_ext<L: PluginLogic>() -> &'static clap_plugin_webview {
+    static CELL: OnceLock<clap_plugin_webview> = OnceLock::new();
+    CELL.get_or_init(|| clap_plugin_webview {
+        get_uri: Some(webview_get_uri::<L>),
+        get_resource: Some(webview_get_resource::<L>),
+        receive: Some(webview_receive::<L>),
+    })
+}
+
+fn device_panel_ext<L: PluginLogic>() -> &'static OpendawPluginDevicePanel {
+    static CELL: OnceLock<OpendawPluginDevicePanel> = OnceLock::new();
+    CELL.get_or_init(|| OpendawPluginDevicePanel {
+        get_uri: Some(webview_get_uri::<L>),
+        get_width: Some(device_panel_get_width::<L>),
+    })
+}
+
+fn write_uri(src: &str, uri: *mut c_char, capacity: u32) -> i32 {
+    let needed = i32::try_from(src.len() + 1).unwrap_or(i32::MAX);
+    if capacity > 0 && !uri.is_null() {
+        let max = (capacity as usize).saturating_sub(1).min(src.len());
+        unsafe {
+            ptr::copy_nonoverlapping(src.as_ptr(), uri.cast::<u8>(), max);
+            *uri.add(max) = 0;
+        }
+    }
+    needed
+}
+
+unsafe extern "C" fn webview_get_uri<L: PluginLogic>(
+    _plugin: *const clap_plugin,
+    uri: *mut c_char,
+    uri_capacity: u32,
+) -> i32 {
+    let path = L::web_device_panel().map_or("/", |p| p.uri);
+    write_uri(path, uri, uri_capacity)
+}
+
+unsafe extern "C" fn webview_get_resource<L: PluginLogic>(
+    _plugin: *const clap_plugin,
+    _path: *const c_char,
+    _mime: *mut c_char,
+    _mime_capacity: u32,
+    _data_stream: *const clap_ostream,
+) -> bool {
+    // First cut: host unpacks the .wclap tar; embed assets only if Studio needs it.
+    let _ = std::marker::PhantomData::<L>;
+    false
+}
+
+unsafe extern "C" fn device_panel_get_width<L: PluginLogic>(
+    _plugin: *const clap_plugin,
+    height: u32,
+    width: *mut u32,
+) -> bool {
+    if width.is_null() {
+        return false;
+    }
+    let Some(panel) = L::web_device_panel() else {
+        return false;
+    };
+    unsafe {
+        *width = webclap_panel::panel_width_at(panel.width_at_176, height);
+    }
+    true
+}
+
+fn host_extension_ptr(host: *const clap_host, id: &CStr) -> *const c_void {
+    if host.is_null() {
+        return ptr::null();
+    }
+    let Some(get) = (unsafe { (*host).get_extension }) else {
+        return ptr::null();
+    };
+    unsafe { get(host, id.as_ptr()) }
+}
+
+unsafe extern "C" fn webview_receive<L: PluginLogic>(
+    plugin: *const clap_plugin,
+    buffer: *const c_void,
+    size: u32,
+) -> bool {
+    let Some(inst) = (unsafe { Instance::<L>::from_plugin(plugin) }) else {
+        return false;
+    };
+    if !inst.has_web_panel.load(Ordering::Relaxed) || buffer.is_null() {
+        return false;
+    }
+    let host_webview = host_extension_ptr(inst.host, CLAP_EXT_WEBVIEW);
+    if host_webview.is_null() {
+        return false;
+    }
+    let host_webview = unsafe { &*(host_webview as *const clap_host_webview) };
+    let bytes = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), size as usize) };
+    let applied = webclap_panel::apply_page_bytes(bytes, &*inst.params, &inst.param_events);
+    match applied {
+        webclap_panel::PageApply::BadFrame => false,
+        webclap_panel::PageApply::UnknownParam => true,
+        webclap_panel::PageApply::Poll => {
+            let values = webclap_panel::collect_status_values(&*inst.params);
+            let mut out = Vec::new();
+            aura_webclap::encode_status(&values, &mut out);
+            let Some(send) = host_webview.send else {
+                return false;
+            };
+            unsafe { send(inst.host, out.as_ptr().cast(), out.len() as u32) }
+        }
+        webclap_panel::PageApply::Hover(param_id) => {
+            let hovered = host_extension_ptr(inst.host, CLAP_EXT_PARAM_HOVERED);
+            if hovered.is_null() {
+                return false;
+            }
+            let hovered = unsafe { &*(hovered as *const clap_host_param_hovered) };
+            let Some(update) = hovered.update else {
+                return false;
+            };
+            unsafe { update(inst.host, param_id) };
+            true
+        }
+        webclap_panel::PageApply::Param { mark_dirty } => {
+            if mark_dirty {
+                let state = host_extension_ptr(inst.host, CLAP_EXT_STATE);
+                if !state.is_null() {
+                    let state = unsafe { &*(state as *const clap_host_state) };
+                    if let Some(dirty) = state.mark_dirty {
+                        unsafe { dirty(inst.host) };
+                    }
+                }
+            }
+            let params_host = host_extension_ptr(inst.host, CLAP_EXT_PARAMS);
+            if !params_host.is_null() {
+                let params_host = unsafe { &*(params_host as *const clap_host_params) };
+                if let Some(flush) = params_host.request_flush {
+                    unsafe { flush(inst.host) };
+                }
+            }
+            true
+        }
+    }
 }
 
 fn context_menu_ext<L: PluginLogic>() -> &'static clap_plugin_context_menu {
