@@ -20,13 +20,25 @@ Versioning: [SemVer](https://semver.org/).
   - In-tree smokes call the link helper from `build.rs`.
   - Export proof: `tools/webclap-check.sh`. Local notes: `docs/webclap.md`.
   - CI: wasm32 `cargo check` on smoke plugins + export table check.
+- **WebCLAP openDAW mini-panel (experimental):**
+  - Crate `lx-aura-webclap`: LE frames codec + kit assets `panel.js` /
+    `panel.css`.
+  - Opt-in `PluginLogic::web_device_panel() -> Option<WebDevicePanel { uri,
+    width_at_176 }>`. wasm aura-clap claims `CLAP_WINDOW_API_WEBVIEW`,
+    `clap.webview/3`, features `opendaw:device-panel` +
+    `opendaw:device-panel-width:<w>`, extension `opendaw.device-panel/1`.
+  - Page frames (POLL/BEGIN/SET/END/HOVER) → `ParamEventQueue`; status blob
+    `u8 type, u8 count, (u32 id + f64 plain)*`. Hover reports host
+    `param-hovered` when present. `get_resource` returns false.
+  - `cargo aura install --web` packs `web/index.html` + kit when present;
+    else headless stub. Smokes: gain width 70, synth width 120.
 
 ### Changed
 
 - `PluginLogic::load_preset_from_file` default rejects filesystem paths on
   `wasm32` (no host FS). Use factory presets or `load_state_with_context`.
-- CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32` (headless until a web UI
-  path exists).
+- CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32`. With
+  `web_device_panel()` opt-in it claims webview instead; otherwise headless.
 
 ## [0.17.2] - 2026-12-10
 
