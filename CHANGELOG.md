@@ -7,6 +7,14 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.0] - 2026-12-12
+
+### Migration from 0.17.2
+
+- Additive API: optional `PluginLogic::web_device_panel()` (default `None`) and
+  new crate `lx-aura-webclap`. No state or param-ID change. Update `lx-aura` /
+  `lx-aura-*` together from `0.17.2` to `0.18.0`.
+
 ### Added
 
 - **WebCLAP (experimental):** wasm32 CLAP modules for headless DSP.
@@ -901,7 +909,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.17.2...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.18.0...HEAD
+[0.18.0]: https://github.com/LX-Audiolabs/aura/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...v0.17.1
 [0.17.0]: https://github.com/LX-Audiolabs/aura/compare/v0.16.1...v0.17.0
