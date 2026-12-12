@@ -166,6 +166,13 @@ impl PluginLogic for SmokeSynth {
         state.was_playing = false;
     }
 
+    fn web_device_panel() -> Option<WebDevicePanel> {
+        Some(WebDevicePanel {
+            uri: "/index.html",
+            width_at_176: 120,
+        })
+    }
+
     #[allow(clippy::too_many_lines)]
     fn process(
         state: &mut Self::DspState,

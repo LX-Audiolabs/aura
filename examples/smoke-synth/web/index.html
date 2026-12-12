@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smoke Synth</title>
+  <link rel="stylesheet" href="./panel.css">
+  <script src="./panel.js"></script>
+</head>
+<body>
+  <div id="stage"></div>
+  <script>
+    AuraPanel.mount({
+      width: 120,
+      params: {
+        gain: {
+          id: 1,
+          label: "Gain",
+          kind: "plain",
+          low: -24,
+          high: 24,
+          bipolar: true,
+          default: 0,
+          unit: " dB",
+          format: (v) => `${v >= 0 ? "+" : ""}${v.toFixed(1)} dB`,
+        },
+        pan: {
+          id: 2,
+          label: "Pan",
+          kind: "plain",
+          low: -1,
+          high: 1,
+          bipolar: true,
+          default: 0,
+          format: (v) => v.toFixed(2),
+        },
+      },
+      layout: [{ large: "gain" }, { large: "pan" }],
+    });
+  </script>
+</body>
+</html>

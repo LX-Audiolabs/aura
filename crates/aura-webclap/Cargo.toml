@@ -1,0 +1,25 @@
+[package]
+name = "lx-aura-webclap"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+description = "AURA WebCLAP — openDAW page↔plugin frame codec and panel assets"
+documentation = "https://docs.rs/lx-aura-webclap"
+keywords = ["webclap", "clap", "audio", "plugin", "wasm"]
+categories = ["multimedia::audio"]
+publish = true
+
+[lib]
+name = "aura_webclap"
+
+[dependencies]
+
+[package.metadata.docs.rs]
+all-features = true
+
+[lints]
+workspace = true

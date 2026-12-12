@@ -43,6 +43,15 @@ pub struct ContextMenuEntry {
     pub is_enabled: bool,
 }
 
+/// Opt-in `WebCLAP` / openDAW device-panel descriptor.
+///
+/// `uri` is the panel document path inside the packed web root (typically
+/// `"/index.html"`). `width_at_176` is the preferred width at height 176.
+pub struct WebDevicePanel {
+    pub uri: &'static str,
+    pub width_at_176: u32,
+}
+
 /// What plugin authors implement for realtime DSP + optional GUI factory.
 ///
 /// Format wrappers (CLAP/VST3/LV2) call these methods.
@@ -138,15 +147,30 @@ pub trait PluginLogic: 'static {
     /// Default: read bytes then [`Self::load_state_with_context`] with
     /// [`StateContext::Preset`].
     ///
+    /// On `wasm32` the default rejects filesystem paths — browsers have no
+    /// host FS. Hosts should use factory presets or feed bytes through
+    /// [`Self::load_state_with_context`] instead.
+    ///
     /// # Errors
     ///
     /// Returns an error if the file cannot be read or is not a valid state blob.
     fn load_preset_from_file(params: &Self::Params, path: &std::path::Path) -> Result<(), String> {
-        let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-        if Self::load_state_with_context(params, StateContext::Preset, &bytes) {
-            Ok(())
-        } else {
-            Err("not a valid state blob".into())
+        #[cfg(target_arch = "wasm32")]
+        {
+            let _ = (params, path);
+            return Err(
+                "preset file load unavailable on wasm32 (no host filesystem); use factory presets or load_state_with_context"
+                    .into(),
+            );
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            if Self::load_state_with_context(params, StateContext::Preset, &bytes) {
+                Ok(())
+            } else {
+                Err("not a valid state blob".into())
+            }
         }
     }
 
@@ -233,5 +257,94 @@ pub trait PluginLogic: 'static {
         _action_id: u32,
     ) -> bool {
         false
+    }
+
+    /// Opt into a `WebCLAP` / openDAW device panel. Default: none (headless wasm).
+    #[must_use]
+    fn web_device_panel() -> Option<WebDevicePanel> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use aura_params::{ParamInfo, Params};
+
+    use super::*;
+    use crate::buffer::AudioBuffer;
+    use crate::config::AudioConfig;
+    use crate::info::PluginInfo;
+    use crate::process::{ProcessContext, ProcessStatus};
+
+    #[derive(Default)]
+    struct EmptyParams;
+
+    impl aura_params::__private::Sealed for EmptyParams {}
+
+    impl Params for EmptyParams {
+        fn param_infos(&self) -> Vec<ParamInfo> {
+            Vec::new()
+        }
+        fn count(&self) -> usize {
+            0
+        }
+        fn get_plain(&self, _id: u32) -> Option<f64> {
+            None
+        }
+        fn get_normalized(&self, _id: u32) -> Option<f64> {
+            None
+        }
+        fn set_plain(&self, _id: u32, _value: f64) {}
+        fn set_normalized(&self, _id: u32, _value: f64) {}
+        fn format_value(&self, _id: u32, _value: f64) -> Option<String> {
+            None
+        }
+        fn parse_value(&self, _id: u32, _text: &str) -> Option<f64> {
+            None
+        }
+        fn snap_smoothers(&self) {}
+        fn set_sample_rate(&self, _sample_rate: f64) {}
+        fn collect_values(&self) -> (Vec<u32>, Vec<f64>) {
+            (Vec::new(), Vec::new())
+        }
+        fn restore_values(&self, _values: &[(u32, f64)]) {}
+    }
+
+    struct PanelPlugin;
+
+    impl PluginLogic for PanelPlugin {
+        type Params = EmptyParams;
+        type DspState = ();
+
+        fn info() -> PluginInfo {
+            PluginInfo::new("Panel", "LX", "0.1.0", "panel")
+        }
+
+        fn init(_params: &Self::Params, _sample_rate: f64) -> Self::DspState {}
+
+        fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {}
+
+        fn process(
+            _state: &mut Self::DspState,
+            _params: &Self::Params,
+            _buffer: &mut AudioBuffer<'_, f32>,
+            _context: &mut ProcessContext,
+        ) -> ProcessStatus {
+            ProcessStatus::Continue
+        }
+
+        fn web_device_panel() -> Option<WebDevicePanel> {
+            Some(WebDevicePanel {
+                uri: "/index.html",
+                width_at_176: 70,
+            })
+        }
+    }
+
+    #[test]
+    fn web_device_panel_opt_in_exposes_uri_and_width() {
+        let panel = PanelPlugin::web_device_panel().expect("opt-in panel");
+        assert_eq!(panel.uri, "/index.html");
+        assert_eq!(panel.width_at_176, 70);
     }
 }

@@ -12,6 +12,7 @@ members = [
     "crates/aura-editor",
     "crates/aura-dsp",
     "crates/aura-midi",
+    "crates/aura-webclap",
     "crates/aura-build",
     "crates/aura-test",
     "crates/aura-hot",
@@ -30,7 +31,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.17.2"
+version = "0.18.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 rust-version = "1.95"
@@ -42,19 +43,20 @@ readme = "README.md"
 
 [workspace.dependencies]
 # --- AURA crates (version required for future `cargo package` / publish) ---
-lx-aura = { path = "crates/aura", version = "0.17.2" }
-lx-aura-params = { path = "crates/aura-params", version = "0.17.2" }
-lx-aura-derive = { path = "crates/aura-derive", version = "0.17.2" }
-lx-aura-core = { path = "crates/aura-core", version = "0.17.2" }
-lx-aura-clap = { path = "crates/aura-clap", version = "0.17.2" }
-lx-aura-vst3 = { path = "crates/aura-vst3", version = "0.17.2" }
-lx-aura-lv2 = { path = "crates/aura-lv2", version = "0.17.2" }
-lx-aura-baseview = { path = "crates/aura-baseview", version = "0.17.2", default-features = false }
-lx-aura-editor = { path = "crates/aura-editor", version = "0.17.2", default-features = false }
-lx-aura-dsp = { path = "crates/aura-dsp", version = "0.17.2" }
-lx-aura-midi = { path = "crates/aura-midi", version = "0.17.2" }
-lx-aura-build = { path = "crates/aura-build", version = "0.17.2" }
-lx-aura-test = { path = "crates/aura-test", version = "0.17.2" }
+lx-aura = { path = "crates/aura", version = "0.18.0" }
+lx-aura-params = { path = "crates/aura-params", version = "0.18.0" }
+lx-aura-derive = { path = "crates/aura-derive", version = "0.18.0" }
+lx-aura-core = { path = "crates/aura-core", version = "0.18.0" }
+lx-aura-clap = { path = "crates/aura-clap", version = "0.18.0" }
+lx-aura-vst3 = { path = "crates/aura-vst3", version = "0.18.0" }
+lx-aura-lv2 = { path = "crates/aura-lv2", version = "0.18.0" }
+lx-aura-baseview = { path = "crates/aura-baseview", version = "0.18.0", default-features = false }
+lx-aura-editor = { path = "crates/aura-editor", version = "0.18.0", default-features = false }
+lx-aura-dsp = { path = "crates/aura-dsp", version = "0.18.0" }
+lx-aura-midi = { path = "crates/aura-midi", version = "0.18.0" }
+lx-aura-webclap = { path = "crates/aura-webclap", version = "0.18.0" }
+lx-aura-build = { path = "crates/aura-build", version = "0.18.0" }
+lx-aura-test = { path = "crates/aura-test", version = "0.18.0" }
 
 # --- Slint + windowing (pinned with aura-baseview) ---
 # 0.4.2: draw/poll/timer split, on-demand redraw.
@@ -101,6 +103,19 @@ lto = "thin"
 codegen-units = 1
 strip = "symbols"
 debug = false
+
+# WebCLAP ship path (`cargo aura build --web/--webclap --release`).
+# Size-biased: opt-level=s + thin LTO + strip. panic=abort (no unwind tables
+# in the .wasm; browser/AudioWorklet hosts have no catch_unwind path).
+# Artifacts: target/wasm32-unknown-unknown/release-webclap/.
+[profile.release-webclap]
+inherits = "release"
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "symbols"
+debug = false
+panic = "abort"
 
 [profile.shell]
 inherits = "release"

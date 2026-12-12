@@ -35,3 +35,17 @@ jobs:
             cargo clippy --workspace --all-targets -- -D warnings
             cargo test --locked --workspace --doc
           fi
+      - name: WebCLAP wasm32 smoke (headless clap)
+        run: |
+          set -euo pipefail
+          # Skip when the PR only touches docs/config (same gate as cargo check).
+          if test -f Cargo.toml && git diff --name-only origin/main HEAD | grep -Eqv '^(docs/|README[.]md$|CHANGELOG[.]md$|RELEASE[.]md$|CLAP-SUPPORT[.]md$|LICENSE$|NOTICE$|CLAP-GUIDE[.]md$|[.]forgejo/|[.]zed/|renovate[.]json$)'; then
+            rustup target add wasm32-unknown-unknown
+            cargo check -p smoke-gain --locked --no-default-features --features clap --target wasm32-unknown-unknown
+            cargo check -p smoke-midi-fx --locked --no-default-features --features clap --target wasm32-unknown-unknown
+            cargo check -p smoke-sidechain --locked --no-default-features --features clap --target wasm32-unknown-unknown
+            cargo check -p smoke-synth --locked --no-default-features --features clap --target wasm32-unknown-unknown
+            cargo check -p smoke-aux --locked --no-default-features --features clap --target wasm32-unknown-unknown
+            # Release build + required export table proof (python, no wasm-tools).
+            bash tools/webclap-check.sh
+          fi

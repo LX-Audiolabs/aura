@@ -2,7 +2,7 @@
 
 CLAP format wrapper for AURA.
 
-Implementation and verification snapshot: **0.17.2**, **2026-12-10**.
+Implementation and verification snapshot: **0.18.0**, **2026-12-12**.
 The public [CLAP support matrix](../../CLAP-SUPPORT.md) is the coverage index:
 supported / partial / not implemented, opt-ins, tests, and separate host evidence.
 
@@ -98,6 +98,12 @@ Products can override generated pages with `PluginLogic::remote_control_pages() 
 **Parameter context menu:** set `context_menu_supported() = true`, return `ContextMenuEntry` values from `context_menu_entries(Some(param_id))`, and handle them in `on_context_menu_action`. Callbacks run on the main thread; unsupported host extension stays absent.
 
 **Host track info:** `EditorBridge::track_info()` polls the host's track name and RGBA color on the editor/main thread. It returns `None` when the host extension is absent or its query fails; each field is independently optional.
+
+**WebCLAP (experimental):** wasm32 modules export `clap_entry`, `malloc`/`free`,
+and a growable function table for host callbacks. Author path:
+`aura_build::emit_webclap_link_args()` + `cargo aura build --web` (alias
+`--webclap`). Headless DSP only (no GUI API on wasm32). Local notes:
+`docs/webclap.md`.
 
 **Validator:** fresh Windows/debug runs of all five smoke plugins, validator
 0.4.2 via `cargo aura validate`: **0 failed** (2026-11-28). Per-plugin pass/skip
