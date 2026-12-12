@@ -47,11 +47,11 @@ pub use aura_core::{
     NoteExpression, NoteNameEntry, NoteTarget, NoteVoice, NoteVoiceTable, ParamEvent,
     ParamEventQueue, PluginCategory, PluginContext, PluginInfo, PluginLogic, ProcessContext,
     ProcessMode, ProcessStatus, RawWindowHandle, RemoteControlsPage, StateContext, Transport,
-    Tuning, TuningEvent, TuningInfo, Ump, UmpBuffer, UmpEvent, WebDevicePanel, append_midi_as_notes,
-    append_midi_as_ump, append_notes_as_midi, append_ump_as_midi, append_ump_as_notes,
-    append_ump_as_notes_for_type, append_ump_as_notes_limited, apply_factory_preset, decode_state,
-    encode_state, layout_at, load_preset_file, note_split_points, note_split_points_into,
-    notes_or_midi,
+    Tuning, TuningEvent, TuningInfo, Ump, UmpBuffer, UmpEvent, WebDevicePanel,
+    append_midi_as_notes, append_midi_as_ump, append_notes_as_midi, append_ump_as_midi,
+    append_ump_as_notes, append_ump_as_notes_for_type, append_ump_as_notes_limited,
+    apply_factory_preset, decode_state, encode_state, layout_at, load_preset_file,
+    note_split_points, note_split_points_into, notes_or_midi,
 };
 
 // --- params surface ---

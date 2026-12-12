@@ -3043,7 +3043,10 @@ mod tests {
 
         let html = fs::read_to_string(bundle.join("index.html")).unwrap();
         assert!(html.contains("StubPlug"), "{html}");
-        assert!(html.contains("headless") || html.contains("no UI"), "{html}");
+        assert!(
+            html.contains("headless") || html.contains("no UI"),
+            "{html}"
+        );
         assert!(!bundle.join("panel.js").exists(), "stub must not copy kit");
         assert!(!bundle.join("panel.css").exists(), "stub must not copy kit");
         let _ = fs::remove_dir_all(&root);

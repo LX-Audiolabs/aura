@@ -29,8 +29,7 @@ pub(crate) fn panel_width_at(width_at_176: u32, height: u32) -> u32 {
     if height == 0 || width_at_176 == 0 {
         return 0;
     }
-    ((f64::from(height) * f64::from(width_at_176)) / f64::from(OPENDAW_PANEL_HEIGHT)).round()
-        as u32
+    ((f64::from(height) * f64::from(width_at_176)) / f64::from(OPENDAW_PANEL_HEIGHT)).round() as u32
 }
 
 /// Result of applying a decoded page frame to params + queue.
@@ -268,10 +267,7 @@ mod tests {
             drained,
             [
                 ParamEvent::GestureBegin(1),
-                ParamEvent::Value {
-                    id: 1,
-                    plain: -6.0
-                },
+                ParamEvent::Value { id: 1, plain: -6.0 },
                 ParamEvent::GestureEnd(1),
             ]
         );

@@ -72,9 +72,9 @@ use clap_sys::ext::context_menu::{
 };
 use clap_sys::ext::draft::param_hovered::{CLAP_EXT_PARAM_HOVERED, clap_host_param_hovered};
 use clap_sys::ext::draft::tuning::CLAP_EXT_TUNING;
-use clap_sys::ext::draft::webview::{CLAP_EXT_WEBVIEW, clap_host_webview, clap_plugin_webview};
 #[cfg(target_arch = "wasm32")]
 use clap_sys::ext::draft::webview::CLAP_WINDOW_API_WEBVIEW;
+use clap_sys::ext::draft::webview::{CLAP_EXT_WEBVIEW, clap_host_webview, clap_plugin_webview};
 use clap_sys::ext::gui::{
     CLAP_EXT_GUI, CLAP_WINDOW_API_COCOA, CLAP_WINDOW_API_WIN32, CLAP_WINDOW_API_X11,
     clap_gui_resize_hints, clap_host_gui, clap_plugin_gui, clap_window,
@@ -725,7 +725,8 @@ unsafe extern "C" fn plugin_init<L: PluginLogic>(plugin: *const clap_plugin) -> 
     let web = wants_web_panel::<L>();
     inst.has_web_panel.store(web, Ordering::Relaxed);
     // Slint only; GUI get_extension uses has_editor || has_web_panel.
-    inst.has_editor.store(inst.editor.is_some(), Ordering::Relaxed);
+    inst.has_editor
+        .store(inst.editor.is_some(), Ordering::Relaxed);
     true
 }
 
@@ -1897,8 +1898,7 @@ unsafe extern "C" fn plugin_get_extension<L: PluginLogic>(
     if id == CLAP_EXT_GUI {
         // Slint editor or wasm web panel — keep has_editor = Slint only.
         let has_gui = unsafe { Instance::<L>::from_plugin(plugin) }.is_some_and(|inst| {
-            inst.has_editor.load(Ordering::Relaxed)
-                || inst.has_web_panel.load(Ordering::Relaxed)
+            inst.has_editor.load(Ordering::Relaxed) || inst.has_web_panel.load(Ordering::Relaxed)
         });
         if has_gui {
             return gui_ext::<L>() as *const _ as *const c_void;
@@ -2936,7 +2936,9 @@ unsafe extern "C" fn gui_can_resize<L: PluginLogic>(plugin: *const clap_plugin) 
     if inst.has_web_panel.load(Ordering::Relaxed) {
         return true;
     }
-    inst.editor.as_ref().is_some_and(|editor| editor.can_resize())
+    inst.editor
+        .as_ref()
+        .is_some_and(|editor| editor.can_resize())
 }
 
 unsafe extern "C" fn gui_get_resize_hints<L: PluginLogic>(
@@ -3135,7 +3137,11 @@ unsafe extern "C" fn gui_hide<L: PluginLogic>(plugin: *const clap_plugin) -> boo
 #[repr(C)]
 struct OpendawPluginDevicePanel {
     get_uri: Option<
-        unsafe extern "C" fn(plugin: *const clap_plugin, uri: *mut c_char, uri_capacity: u32) -> i32,
+        unsafe extern "C" fn(
+            plugin: *const clap_plugin,
+            uri: *mut c_char,
+            uri_capacity: u32,
+        ) -> i32,
     >,
     get_width: Option<
         unsafe extern "C" fn(plugin: *const clap_plugin, height: u32, width: *mut u32) -> bool,
