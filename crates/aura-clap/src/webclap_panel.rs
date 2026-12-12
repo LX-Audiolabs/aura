@@ -120,6 +120,21 @@ pub(crate) fn collect_status_values(params: &dyn Params) -> Vec<(u32, f64)> {
     out
 }
 
+/// Call `clap_host_param_hovered.update` when the host offers it.
+///
+/// Missing extension / null `update` is success (same policy as optional
+/// `host_state.mark_dirty`). Always returns `true`.
+pub(crate) fn notify_param_hovered(
+    update: Option<unsafe extern "C" fn(host: *const clap_sys::host::clap_host, id: u32)>,
+    host: *const clap_sys::host::clap_host,
+    param_id: u32,
+) -> bool {
+    if let Some(update) = update {
+        unsafe { update(host, param_id) };
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -297,5 +312,33 @@ mod tests {
     fn panel_width_scales_from_176() {
         assert_eq!(panel_width_at(70, 176), 70);
         assert_eq!(panel_width_at(70, 352), 140);
+    }
+
+    #[test]
+    fn hover_without_host_ext_still_ok() {
+        use std::sync::atomic::AtomicU32;
+        static LAST: AtomicU32 = AtomicU32::new(0);
+        unsafe extern "C" fn record(_host: *const clap_sys::host::clap_host, id: u32) {
+            LAST.store(id, Ordering::Relaxed);
+        }
+
+        LAST.store(0, Ordering::Relaxed);
+        assert!(notify_param_hovered(None, std::ptr::null(), 7));
+        assert_eq!(LAST.load(Ordering::Relaxed), 0);
+
+        assert!(notify_param_hovered(Some(record), std::ptr::null(), 7));
+        assert_eq!(LAST.load(Ordering::Relaxed), 7);
+
+        let params = MockParams::new(1, 0.0);
+        let queue = ParamEventQueue::with_params([1]);
+        let mut hover = [0u8; 8];
+        hover[0] = 7;
+        hover[4..8].copy_from_slice(&1u32.to_le_bytes());
+        assert!(matches!(
+            apply_page_bytes(&hover, &params, &queue),
+            PageApply::Hover(1)
+        ));
+        // Receive maps Hover → notify_param_hovered(None, …) when host lacks ext.
+        assert!(notify_param_hovered(None, std::ptr::null(), 1));
     }
 }

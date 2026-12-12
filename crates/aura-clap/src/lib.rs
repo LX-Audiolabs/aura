@@ -3249,16 +3249,14 @@ unsafe extern "C" fn webview_receive<L: PluginLogic>(
             unsafe { send(inst.host, out.as_ptr().cast(), out.len() as u32) }
         }
         webclap_panel::PageApply::Hover(param_id) => {
+            // Brief: update *if present* (same as mark_dirty) — missing ext is OK.
             let hovered = host_extension_ptr(inst.host, CLAP_EXT_PARAM_HOVERED);
-            if hovered.is_null() {
-                return false;
-            }
-            let hovered = unsafe { &*(hovered as *const clap_host_param_hovered) };
-            let Some(update) = hovered.update else {
-                return false;
+            let update = if hovered.is_null() {
+                None
+            } else {
+                unsafe { (*(hovered as *const clap_host_param_hovered)).update }
             };
-            unsafe { update(inst.host, param_id) };
-            true
+            webclap_panel::notify_param_hovered(update, inst.host, param_id)
         }
         webclap_panel::PageApply::Param { mark_dirty } => {
             if mark_dirty {
