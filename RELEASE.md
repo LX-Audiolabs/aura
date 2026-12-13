@@ -257,6 +257,22 @@ Workspace checks for 0.17.2 (Windows): `cargo fmt --all -- --check`,
 `cargo publish --workspace --dry-run --locked` then real publish EXIT 0.
 CLAP validator and DAW host matrices were not rerun for this patch.
 
+## 0.18.1 publication (2026-12-13)
+
+`cargo publish --workspace --locked` completed from release commit
+`350b3e8`. All 14 publishable crates are available as 0.18.1 and not yanked
+(`lx-aura` crates.io API `newest_version=0.18.1`). The annotated `v0.18.1`
+tag identifies that packaged commit. Follow-up documentation (this section,
+README / CLAP-GUIDE published baseline) lives on later commits and must not
+move the tag.
+
+Workspace checks for 0.18.1 (Windows): `cargo fmt --all -- --check`,
+`cargo test --workspace --locked` (0 failed), `cargo test --locked -p aura-docs`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`,
+`cargo publish --workspace --dry-run --locked` then real publish EXIT 0.
+openDAW Open UI (Helmira + smoke-gain) passed human verify. CLAP validator,
+`cargo semver-checks`, and DAW host matrices were not rerun for this patch.
+
 ## 0.18.0 publication (2026-12-13)
 
 `cargo publish --workspace --locked` completed from release commit
