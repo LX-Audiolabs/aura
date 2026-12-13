@@ -129,8 +129,10 @@ component; it does not validate the CLAP wrapper or DSP.
 
 `WebCLAP` (experimental, wasm32): `cargo aura new --web` (alias `--webclap`)
 scaffolds smoke-shaped Cargo, `web_device_panel()`, and `web/index.html` (openDAW
-kit panel, width 70; analyzer 120). `cargo aura install --web` **fails** if `web_device_panel`
-appears in `lib.rs` without `web/index.html`; omit both for a headless stub.
+kit panel, width 70; analyzer 120). Open UI is opt-in: `web_editor()` +
+`web/editor.html` (Slint-Wasm, not scaffolded; see smoke-gain). `cargo aura install --web`
+**fails** if `web_device_panel` appears in `lib.rs` without `web/index.html`, or
+`web_editor` without `web/editor.html`; omit both for a headless stub.
 Desktop Slint stays desktop-only. Local notes: `docs/webclap.md`.
 
 ## State and presets

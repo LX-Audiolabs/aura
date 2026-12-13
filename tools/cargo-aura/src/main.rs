@@ -72,8 +72,8 @@ Commands:
                           CLAP is always on; flags add VST3 / LV2 feature + export
                           --web|--webclap: wasm-ready (smoke Cargo; optional Slint;
                                  web_device_panel + web/index.html, width 70;
-                                 analyzer 120)
-                                 future: optional Slint-Wasm second window (not this CLI)
+                                 analyzer 120). Open UI is opt-in: web_editor() +
+                                 web/editor.html (not scaffolded)
                           kinds: effect (default) | effect-mono | analyzer | instrument | note-effect
   init [path] [--vst3] [--lv2] [--web|--webclap] [--kind <k>]
                           Same scaffold, into an existing empty directory
@@ -89,7 +89,7 @@ Commands:
                           (-plug builds each selected workspace member in turn)
                           --release uses profile release-plugin (thin LTO, stripped)
                           --backend gl ships a second binary (Name-gl.clap/.vst3/.lv2, different host IDs)
-                          --web|--webclap: wasm32 CLAP (no desktop GUI; HTML panel if opted in)
+                          --web|--webclap: wasm32 CLAP (HTML panel and/or Open UI if opted in)
                                  --release → profile release-webclap (panic=abort)
   install [--clap|--vst3|--lv2|--web|--webclap] [--backend wgpu|gl] [--release] [--hot] [-plug <crate> [<crate>...]]
                           build + copy artifact into host search path
@@ -98,7 +98,9 @@ Commands:
                           --hot: CLAP proxy + sibling .impl (see watch)
                           --web: Name.wclap/ + Name.wclap.tar.gz (module.wasm, index.html, LICENSE)
                                  packs kit when web/index.html present; fails if
-                                 web_device_panel in lib.rs without that page; else stub
+                                 web_device_panel in lib.rs without that page; else stub.
+                                 Also packs editor.html + optional ui.js/ui.wasm/ui_bg.wasm;
+                                 fails if web_editor in lib.rs without web/editor.html
   preview [-plug <name> | path] [--component N] [--no-watch]
                           hot-reload the plugin .slint UI
                           -plug <name>: auto-resolves ui/main.slint for the named plugin
@@ -139,7 +141,7 @@ Ship matrix:
   CLAP  — Linux, Windows, macOS
   VST3  — Linux, Windows, macOS (native; not Wine)
   LV2   — Linux WIP (reduced subset; rust-lv2 has no macOS)
-  WebCLAP — wasm32 (experimental; HTML panel; Slint-Wasm 2nd window later)
+  WebCLAP — wasm32 (experimental; HTML panel + optional Slint-Wasm Open UI)
 "
     );
 }
@@ -1418,9 +1420,11 @@ fn install_formats(
 
 /// Package `{pkg}.wasm` as `{display}.wclap/` + `{display}.wclap.tar.gz`.
 ///
-/// Bundle: `module.wasm`, `index.html`, optional `panel.js`/`panel.css`, `LICENSE`.
+/// Bundle: `module.wasm`, `index.html`, optional kit + Open UI extras, `LICENSE`.
 /// When the plugin crate has `web/index.html`, pack that page + kit assets;
 /// else stub unless sources declare `web_device_panel` (then error).
+/// Open UI: packs `editor.html` + optional `ui.js`/`ui.wasm`/`ui_bg.wasm`;
+/// fail-hard if sources declare `web_editor` without `web/editor.html`.
 fn install_webclap(pkg: &str, target_dir: &Path, profile: &str) -> Result<(), String> {
     let dir = target_dir.join(profile);
     if !dir.is_dir() {

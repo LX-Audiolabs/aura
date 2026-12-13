@@ -103,8 +103,9 @@ Products can override generated pages with `PluginLogic::remote_control_pages() 
 and a growable function table for host callbacks. Author path:
 `aura_build::emit_webclap_link_args()` + `cargo aura build --web` (alias
 `--webclap`). wasm GUI: opt-in `PluginLogic::web_device_panel()` claims
-`CLAP_WINDOW_API_WEBVIEW` (openDAW mini-panel); else headless. Local notes:
-`docs/webclap.md`.
+`CLAP_WINDOW_API_WEBVIEW` (openDAW mini-panel); `web_editor()` adds a second
+Open UI page (`clap.webview` URI). `web_message` may reply on the main thread;
+`None` keeps kit frames 1–7. Else headless. Local notes: `docs/webclap.md`.
 
 **Validator:** fresh Windows/debug runs of all five smoke plugins, validator
 0.4.2 via `cargo aura validate`: **0 failed** (2026-11-28). Per-plugin pass/skip

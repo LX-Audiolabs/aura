@@ -29,9 +29,12 @@ Versioning: [SemVer](https://semver.org/).
   - `cargo aura install --web` packs `web/editor.html` plus optional `ui.js` /
     `ui.wasm` / `ui_bg.wasm`. Fail-hard if sources contain `web_editor` without
     `web/editor.html`.
+  - `PluginLogic::web_message` (default `None`): plugin-specific webview bytes
+    on the main thread. `Some(reply)` goes out via host `clap.webview.send`.
+    `None` keeps kit frames 1–7 (POLL/BEGIN/SET/END/HOVER).
   - smoke-gain: `web_editor()` + `web/editor.html` + crate `smoke-gain-web-ui`
     (Slint-Wasm, not linked into `module.wasm`). Build: `tools/webclap-ui.sh`.
-    Lane panel unchanged.
+    Lane panel unchanged. Scaffold `new --web` stays panel-only; Open UI is opt-in.
 
 ### Fixed
 

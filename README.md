@@ -66,7 +66,7 @@ Same rule as Slint: one primary format, no kitchen-sink matrix.
 | **CLAP** | yes | yes | yes | Primary — always |
 | **VST3** | yes | yes | yes | Secondary |
 | **LV2** | WIP | — | — | Linux only, not product-ready |
-| **`WebCLAP`** | exp. (`wasm32`) | exp. | exp. | wasm32 CLAP + HTML panel (`cargo aura new --web`; `install --web`); local `docs/webclap.md` |
+| **`WebCLAP`** | exp. (`wasm32`) | exp. | exp. | wasm32 CLAP + HTML panel + optional Open UI (`cargo aura new --web`; `install --web`); local `docs/webclap.md` |
 
 Wrappers may still compile on other OSes for unit tests. **Product support** = the table above.
 
@@ -170,8 +170,10 @@ cargo aura validate <path.clap>... [validator-options] # local clap-validator va
 
 `kinds`: `effect` (default) · `effect-mono` · `analyzer` · `instrument`. CLAP is always on;
 `--vst3` / `--lv2` add the extra format. `--web` / `--webclap` on `new`/`init`/`add` scaffolds
-a `WebCLAP` crate (`web_device_panel` + `web/index.html`, smoke-shaped Cargo). `install --web`
-fails if sources contain `web_device_panel` without `web/index.html` (headless: drop both).
+a `WebCLAP` crate (`web_device_panel` + `web/index.html`, smoke-shaped Cargo). Open UI is
+opt-in (`web_editor()` + `web/editor.html`, not scaffolded). `install --web` fails if sources
+contain `web_device_panel` without `web/index.html`, or `web_editor` without `web/editor.html`
+(headless: drop both). Packs `editor.html` + optional `ui.js` / `ui.wasm` / `ui_bg.wasm` when present.
 `--backend gl` compiles FemtoVG+OpenGL and
 installs `Name-gl.{clap,vst3,lv2}` (different host IDs); wgpu is the default. `install --hot` writes
 the `aura-hot` proxy (`Name.clap` + `Name.impl.*`) so `watch` can replace DSP under a loaded host.
@@ -197,7 +199,7 @@ cargo aura doctor
 version string does not prove its source commit; record the installation revision
 when updating the fork. The pin above is a tooling baseline, not an automatic
 update policy. Reinstall `cargo-aura` from this checkout if an older installed
-CLI does not have the command. Workspace baseline is 0.18.0.
+CLI does not have the command. Workspace baseline is 0.18.1 (unpublished until crates.io).
 
 ### Build / test the framework
 
