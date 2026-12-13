@@ -2871,8 +2871,8 @@ unsafe extern "C" fn gui_get_preferred_api<L: PluginLogic>(
     api: *mut *const c_char,
     is_floating: *mut bool,
 ) -> bool {
-    let prefer_float =
-        cfg!(target_arch = "wasm32") && webclap_panel::wasm_prefers_floating(L::web_editor());
+    let prefer_float = cfg!(target_arch = "wasm32")
+        && webclap_panel::wasm_prefers_floating(L::web_editor().as_ref());
     let supported = unsafe {
         gui_is_api_supported::<L>(plugin, platform_window_api::<L>().as_ptr(), prefer_float)
     };

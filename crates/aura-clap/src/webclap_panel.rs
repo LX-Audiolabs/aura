@@ -68,7 +68,7 @@ pub(crate) fn web_gui_preferred_size(
 
 /// openDAW Open UI is a floating webview; prefer floating when an editor exists.
 #[must_use]
-pub(crate) fn wasm_prefers_floating(editor: Option<WebEditor>) -> bool {
+pub(crate) fn wasm_prefers_floating(editor: Option<&WebEditor>) -> bool {
     editor.is_some()
 }
 
@@ -341,7 +341,7 @@ mod tests {
 
     #[test]
     fn wasm_prefers_floating_when_editor_set() {
-        assert!(wasm_prefers_floating(Some(editor())));
+        assert!(wasm_prefers_floating(Some(&editor())));
         assert!(!wasm_prefers_floating(None));
     }
 
