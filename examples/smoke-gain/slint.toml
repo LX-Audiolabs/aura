@@ -1,0 +1,8 @@
+# Local copy so slint-lsp walking up from ui/main.slint finds @aura
+# even when it does not pick the workspace-root slint.toml.
+
+style = "fluent"
+include_paths = ["../../crates/aura-build/fonts"]
+
+[library_paths]
+aura = "../../crates/aura-build/ui/widgets.slint"

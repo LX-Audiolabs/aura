@@ -10,14 +10,18 @@
     }
   },
   "lsp": {
+    "slint": {
+      "initialization_options": {
+        "libraryPaths": {
+          "aura": "L:/LX-Audiolabs/AURA/crates/aura-build/ui/widgets.slint"
+        }
+      }
+    },
     "rust-analyzer": {
       "initialization_options": {
         "linkedProjects": ["Cargo.toml"],
         "cargo": {
-          "buildScripts": { "enable": true },
-          "extraEnv": {
-            "SLINT_WIDGETS_LIBRARY": "L:/LX-Audiolabs/AURA/.vscode/slint-widgets-stub.rs"
-          }
+          "buildScripts": { "enable": true }
         },
         "procMacro": { "enable": true }
       }

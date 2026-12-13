@@ -1,0 +1,9 @@
+# Slint LSP (Zed / slint-lsp) — resolves `@aura` at edit time.
+# Same mapping as `.slint/slint.toml` (VS Code layout).
+# Build time: `aura_build::compile` via CompilerConfiguration, not this file.
+
+style = "fluent"
+include_paths = ["crates/aura-build/fonts"]
+
+[library_paths]
+aura = "crates/aura-build/ui/widgets.slint"
