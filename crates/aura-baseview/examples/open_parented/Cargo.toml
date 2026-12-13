@@ -14,3 +14,6 @@ rtrb = "0.4.0"
 
 [build-dependencies]
 slint-build = { workspace = true }
+
+[lints]
+workspace = true

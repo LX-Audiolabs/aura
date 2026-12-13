@@ -11,3 +11,6 @@ lx-aura-baseview = { workspace = true, default-features = false, features = ["ba
 
 [build-dependencies]
 slint-build = { workspace = true }
+
+[lints]
+workspace = true
