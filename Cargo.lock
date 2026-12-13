@@ -533,7 +533,7 @@ dependencies = [
 
 [[package]]
 name = "aura-docs"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
 ]
@@ -562,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "aura-host"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "clap-sys",
  "cpal",
@@ -577,14 +577,14 @@ dependencies = [
 
 [[package]]
 name = "aura-hot"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "clap-sys",
 ]
 
 [[package]]
 name = "aura-preview"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "image",
  "lx-aura-build",
@@ -900,7 +900,7 @@ dependencies = [
 
 [[package]]
 name = "cargo-aura"
-version = "0.18.0"
+version = "0.18.1"
 
 [[package]]
 name = "cast"
@@ -3363,7 +3363,7 @@ checksum = "9dd0f9e7de3649dcec348de51cbf611ab88688b97c0ce038f8c07b996b2a8e30"
 
 [[package]]
 name = "lx-aura"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura-clap",
  "lx-aura-core",
@@ -3377,7 +3377,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-baseview"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "baseview",
  "copypasta",
@@ -3393,7 +3393,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-build"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "slint-build",
  "slint-interpreter",
@@ -3402,7 +3402,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-clap"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "clap-sys",
  "lx-aura-core",
@@ -3412,7 +3412,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-core"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura-midi",
  "lx-aura-params",
@@ -3420,7 +3420,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-derive"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -3429,7 +3429,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-dsp"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "atomic_float",
  "bincode 1.3.3",
@@ -3450,7 +3450,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-editor"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "baseview",
  "i-slint-common",
@@ -3465,7 +3465,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-lv2"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lv2-sys",
  "lx-aura-core",
@@ -3474,18 +3474,18 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-midi"
-version = "0.18.0"
+version = "0.18.1"
 
 [[package]]
 name = "lx-aura-params"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "bitflags 2.13.2",
 ]
 
 [[package]]
 name = "lx-aura-test"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura-core",
  "lx-aura-params",
@@ -3493,7 +3493,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-vst3"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura-core",
  "lx-aura-params",
@@ -3502,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "lx-aura-webclap"
-version = "0.18.0"
+version = "0.18.1"
 
 [[package]]
 name = "lyon_algorithms"
@@ -5588,7 +5588,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-aux"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
  "lx-aura-build",
@@ -5596,7 +5596,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-gain"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
  "lx-aura-build",
@@ -5606,7 +5606,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-gain-web-ui"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "console_error_panic_hook",
  "js-sys",
@@ -5618,7 +5618,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-midi-fx"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
  "lx-aura-build",
@@ -5626,7 +5626,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-sidechain"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
  "lx-aura-build",
@@ -5634,7 +5634,7 @@ dependencies = [
 
 [[package]]
 name = "smoke-synth"
-version = "0.18.0"
+version = "0.18.1"
 dependencies = [
  "lx-aura",
  "lx-aura-build",
