@@ -68,6 +68,10 @@ Versioning: [SemVer](https://semver.org/).
   `wasm32` (no host FS). Use factory presets or `load_state_with_context`.
 - CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32`. With
   `web_device_panel()` opt-in it claims webview instead; otherwise headless.
+- Cargo 1.95 workspace lints: drop unused `lx-aura-test` from
+  `[workspace.dependencies]` (crate stays a member; scaffold still path-deps it),
+  drop unused `workspace.package.description`, inherit `[workspace.lints]` in the
+  two `aura-baseview` example crates.
 
 ### Fixed
 
