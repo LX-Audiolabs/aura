@@ -17,7 +17,7 @@ struct ParentWindowHandler {
 }
 
 impl ParentWindowHandler {
-    pub fn new(window: WindowContext) -> Self {
+    pub fn new(window: &WindowContext) -> Self {
         let ctx = softbuffer::Context::new(window.clone()).unwrap();
         let mut surface = softbuffer::Surface::new(&ctx, window.clone()).unwrap();
         let size = window.size().physical;
@@ -75,7 +75,7 @@ impl WindowHandler for ParentWindowHandler {
         let mut ref_cell = self.surface.borrow_mut();
         let mut buf = ref_cell.buffer_mut().unwrap();
         if self.damaged.get() {
-            buf.fill(0xFFAAAAAA);
+            buf.fill(0xFFAA_AAAA);
             self.damaged.set(false);
         }
         buf.present().unwrap();
@@ -97,9 +97,9 @@ impl WindowHandler for ParentWindowHandler {
 
     fn on_event(&self, event: Event) -> EventStatus {
         match event {
-            Event::Mouse(e) => println!("Parent Mouse event: {:?}", e),
-            Event::Keyboard(e) => println!("Parent Keyboard event: {:?}", e),
-            Event::Window(e) => println!("Parent Window event: {:?}", e),
+            Event::Mouse(e) => println!("Parent Mouse event: {e:?}"),
+            Event::Keyboard(e) => println!("Parent Keyboard event: {e:?}"),
+            Event::Window(e) => println!("Parent Window event: {e:?}"),
             _ => {}
         }
 
@@ -110,7 +110,7 @@ impl WindowHandler for ParentWindowHandler {
 fn main() {
     let window_open_options = WindowSettings::new().with_size(LogicalSize::new(512.0, 512.0));
 
-    let window = Window::create(window_open_options, |w| Ok(ParentWindowHandler::new(w)))
+    let window = Window::create(window_open_options, |w| Ok(ParentWindowHandler::new(&w)))
         .expect("failed to create parent window");
     window
         .run_until_closed()
