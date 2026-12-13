@@ -3280,6 +3280,16 @@ unsafe extern "C" fn webview_receive<L: PluginLogic>(
         return false;
     }
     let bytes = unsafe { std::slice::from_raw_parts(buffer.cast::<u8>(), size as usize) };
+    if let Some(reply) = L::web_message(&*inst.params, bytes) {
+        let host_webview = host_extension_ptr(inst.host, CLAP_EXT_WEBVIEW);
+        if host_webview.is_null() {
+            return false;
+        }
+        let host_webview = unsafe { &*(host_webview as *const clap_host_webview) };
+        return host_webview.send.is_some_and(|send| unsafe {
+            send(inst.host, reply.as_ptr().cast(), reply.len() as u32)
+        });
+    }
     let applied = webclap_panel::apply_page_bytes(bytes, &*inst.params, &inst.param_events);
     match applied {
         webclap_panel::PageApply::BadFrame => false,

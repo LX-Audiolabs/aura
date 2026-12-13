@@ -283,6 +283,13 @@ pub trait PluginLogic: 'static {
     fn web_editor() -> Option<WebEditor> {
         None
     }
+
+    /// Handle a plugin-specific webview message on the main thread.
+    /// Return a reply for the host to forward, or `None` for standard handling.
+    /// Only read atomics or bounded UI telemetry here; never access DSP state.
+    fn web_message(_params: &Self::Params, _bytes: &[u8]) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 #[cfg(test)]
