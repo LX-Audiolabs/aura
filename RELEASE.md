@@ -257,6 +257,25 @@ Workspace checks for 0.17.2 (Windows): `cargo fmt --all -- --check`,
 `cargo publish --workspace --dry-run --locked` then real publish EXIT 0.
 CLAP validator and DAW host matrices were not rerun for this patch.
 
+## 0.18.0 publication (2026-12-13)
+
+`cargo publish --workspace --locked` completed from release commit
+`7de9afc`. All 14 publishable crates are available as 0.18.0 and not yanked
+(`lx-aura` crates.io API `newest_version=0.18.0`; new crate `lx-aura-webclap`).
+The annotated `v0.18.0` tag identifies that packaged commit. Follow-up
+documentation (this section, README / CLAP-GUIDE published baseline) lives on
+later commits and must not move the tag.
+
+Workspace checks for 0.18.0 (Windows, rustc 1.100.1): `cargo fmt --all --
+--check`, `cargo build --workspace --locked`, `cargo test --workspace --locked`
+(0 failed), `cargo test --locked -p aura-docs`,
+`cargo clippy --workspace --all-targets --locked -- -D warnings`,
+`cargo semver-checks --workspace --default-features --baseline-version 0.17.2`
+(existing libs; `lx-aura-webclap` excluded — first publish),
+`cargo publish --workspace --dry-run --locked` then real publish EXIT 0.
+openDAW Studio Import of packed smoke-gain / smoke-synth `.wclap.tar.gz` passed
+human verify. CLAP validator and DAW host matrices were not rerun for this minor.
+
 ## Publish and verify
 
 - [ ] Confirm the release commit contains the intended code, docs, migration

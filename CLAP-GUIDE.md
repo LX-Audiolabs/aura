@@ -1,8 +1,8 @@
 # CLAP Guide for AURA
 
-API baseline: **AURA 0.18.0** (workspace; crates.io after tagged release).
+API baseline: **AURA 0.18.0** (published).
 Notes under `[0.18.0]` in [CHANGELOG.md](CHANGELOG.md).
-checked **2026-12-10**. 0.16.0 candidate verification is recorded in
+checked **2026-12-13**. 0.16.0 candidate verification is recorded in
 [RELEASE.md](RELEASE.md#0160-candidate-verification-2026-12-04).
 
 Versioned API: [docs.rs/lx-aura/0.18.0](https://docs.rs/lx-aura/0.18.0/aura/).
