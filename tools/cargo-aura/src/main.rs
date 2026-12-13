@@ -1523,15 +1523,48 @@ fn pack_webclap_bundle(
         fs::write(bundle.join("index.html"), webclap_stub_index_html(display))
             .map_err(|e| e.to_string())?;
     }
+    pack_webclap_editor(plugin_dir, bundle, display)?;
     write_webclap_license(bundle)?;
+    Ok(())
+}
+
+/// Copy Open UI extras (`editor.html`, optional `ui.wasm`/`ui.js`).
+/// Fail-hard if sources declare `web_editor` without `web/editor.html`.
+fn pack_webclap_editor(plugin_dir: &Path, bundle: &Path, display: &str) -> Result<(), String> {
+    let editor_page = plugin_dir.join("web/editor.html");
+    if editor_page.is_file() {
+        copy_replace(&editor_page, &bundle.join("editor.html"))?;
+        for name in ["ui.wasm", "ui.js", "ui_bg.wasm"] {
+            let src = plugin_dir.join("web").join(name);
+            if src.is_file() {
+                copy_replace(&src, &bundle.join(name))?;
+            }
+        }
+        return Ok(());
+    }
+    if webclap_sources_declare_editor(plugin_dir) {
+        return Err(format!(
+            "`{display}` declares web_editor but has no web/editor.html — \
+             add web/editor.html or drop web_editor"
+        ));
+    }
     Ok(())
 }
 
 /// True if `src/lib.rs` or crate-root `lib.rs` contains `web_device_panel`.
 fn webclap_sources_declare_panel(plugin_dir: &Path) -> bool {
+    webclap_sources_contain(plugin_dir, "web_device_panel")
+}
+
+/// True if `src/lib.rs` or crate-root `lib.rs` contains `web_editor`.
+fn webclap_sources_declare_editor(plugin_dir: &Path) -> bool {
+    webclap_sources_contain(plugin_dir, "web_editor")
+}
+
+fn webclap_sources_contain(plugin_dir: &Path, needle: &str) -> bool {
     for rel in ["src/lib.rs", "lib.rs"] {
         if let Ok(src) = fs::read_to_string(plugin_dir.join(rel))
-            && src.contains("web_device_panel")
+            && src.contains(needle)
         {
             return true;
         }
@@ -3124,6 +3157,92 @@ mod tests {
         );
         assert!(!bundle.join("panel.js").exists(), "stub must not copy kit");
         assert!(!bundle.join("panel.css").exists(), "stub must not copy kit");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_webclap_bundle_copies_editor_and_ui_wasm() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "editor"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin/web")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(root.join("plugin/web/index.html"), "<html>panel</html>\n").unwrap();
+        fs::write(root.join("plugin/web/editor.html"), "<html>editor</html>\n").unwrap();
+        fs::write(root.join("plugin/web/ui.wasm"), b"\0asm-ui").unwrap();
+        fs::write(root.join("plugin/web/ui.js"), "export {}").unwrap();
+        fs::write(root.join("plugin/web/ui_bg.wasm"), b"\0asm-bg").unwrap();
+        fs::write(root.join("plugin/web/foo.bin"), b"nope").unwrap();
+        fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
+        fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Test.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "Test",
+        )
+        .unwrap();
+
+        assert_eq!(
+            fs::read_to_string(bundle.join("editor.html")).unwrap(),
+            "<html>editor</html>\n"
+        );
+        assert_eq!(fs::read(bundle.join("ui.wasm")).unwrap(), b"\0asm-ui");
+        assert_eq!(
+            fs::read_to_string(bundle.join("ui.js")).unwrap(),
+            "export {}"
+        );
+        assert_eq!(fs::read(bundle.join("ui_bg.wasm")).unwrap(), b"\0asm-bg");
+        assert!(
+            !bundle.join("foo.bin").exists(),
+            "must not copy random web extras"
+        );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn pack_webclap_bundle_errors_when_editor_declared_without_page() {
+        let root = env::temp_dir().join(format!(
+            "aura-webclap-pack-{}-{}",
+            std::process::id(),
+            "fail-editor"
+        ));
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(root.join("plugin/src")).unwrap();
+        fs::create_dir_all(root.join("kit")).unwrap();
+        fs::create_dir_all(root.join("out")).unwrap();
+        fs::write(
+            root.join("plugin/src/lib.rs"),
+            "fn web_editor() -> Option<WebEditor> { None }\n",
+        )
+        .unwrap();
+        fs::write(root.join("module.wasm"), b"\0asm").unwrap();
+
+        let bundle = root.join("out/Fail.wclap");
+        fs::create_dir_all(&bundle).unwrap();
+        let err = pack_webclap_bundle(
+            &root.join("module.wasm"),
+            &root.join("plugin"),
+            &root.join("kit"),
+            &bundle,
+            "FailPlug",
+        )
+        .unwrap_err();
+        assert!(err.contains("web_editor"), "{err}");
+        assert!(err.contains("web/editor.html"), "{err}");
+        assert!(
+            !bundle.join("editor.html").is_file(),
+            "must not write editor.html"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

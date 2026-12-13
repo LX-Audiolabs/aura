@@ -22,3 +22,10 @@ AGENTS.md
 docs/*
 /docs
 docs/
+
+# Generated Slint-Wasm Open UI (wasm-bindgen --out-name ui)
+examples/*/web/ui.js
+examples/*/web/ui.d.ts
+examples/*/web/ui.wasm
+examples/*/web/ui_bg.wasm
+examples/*/web/ui_bg.wasm.d.ts

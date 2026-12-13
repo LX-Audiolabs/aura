@@ -7,6 +7,36 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.18.1] - 2026-12-13
+
+### Migration from 0.18.0
+
+- Additive API: optional `PluginLogic::web_editor() -> Option<WebEditor>`.
+  No state or param-ID change. Update `lx-aura` / `lx-aura-*` together from
+  `0.18.0` to `0.18.1`.
+
+### Added
+
+- **WebCLAP Open UI (experimental):** second webview page, separate from the
+  openDAW device panel.
+  - `WebEditor { uri, width, height }` + `PluginLogic::web_editor()` (default
+    `None`). `clap.webview/3` `get_uri` is the editor page, else the panel.
+    `opendaw.device-panel/1` `get_uri` stays the panel.
+  - wasm `clap.gui` accepts **floating and embedded** webview when a panel or
+    editor opts in. Desktop still rejects floating.
+  - `clap.gui` size / aspect follow the editor design size when set (smoke-gain
+    320×220).
+  - `cargo aura install --web` packs `web/editor.html` plus optional `ui.js` /
+    `ui.wasm` / `ui_bg.wasm`. Fail-hard if sources contain `web_editor` without
+    `web/editor.html`.
+  - smoke-gain: `web_editor()` + `web/editor.html` + crate `smoke-gain-web-ui`
+    (Slint-Wasm, not linked into `module.wasm`). Build: `tools/webclap-ui.sh`.
+    Lane panel unchanged.
+
+### Fixed
+
+- wasm Open UI no longer shares the 176 px panel URI and size with `clap.gui`.
+
 ## [0.18.0] - 2026-12-13
 
 ### Migration from 0.17.2
@@ -929,7 +959,8 @@ this release records what `main` contains after the multi-format + UI pass.
 - Still open for “Basis fertig”: VST3/LV2 real-host smoke; optional LV2 UI; product cutover later
 - Crates not published to crates.io (`publish = false`)
 
-[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.18.0...HEAD
+[Unreleased]: https://github.com/LX-Audiolabs/aura/compare/v0.18.1...HEAD
+[0.18.1]: https://github.com/LX-Audiolabs/aura/compare/v0.18.0...v0.18.1
 [0.18.0]: https://github.com/LX-Audiolabs/aura/compare/v0.17.2...v0.18.0
 [0.17.2]: https://github.com/LX-Audiolabs/aura/compare/v0.17.1...v0.17.2
 [0.17.1]: https://github.com/LX-Audiolabs/aura/compare/v0.17.0...v0.17.1

@@ -38,7 +38,7 @@ named hooks belong to `PluginLogic`.
 | state | Supported | Project context through shared codec/custom hooks; short stream reads/writes handled | Four state hook tests; validator reproducibility cases |
 | state-context/2 | Supported | Opt-in `state_context_supported()`; Project/Preset/Duplicate passed to hooks | Dispatch source; no duplicate/project-reload host matrix yet |
 | preset-load/2 (+ compat ID) | Supported | FILE via `load_preset_from_file`; PLUGIN via factory key; hook errors propagated | Factory-blob hook test; validator preset cases |
-| gui | Partial | Only when editor exists; embedded Win32/Cocoa/X11, scale/resize via editor; floating windows rejected. **wasm32:** no Win32/Cocoa/X11. With `PluginLogic::web_device_panel()` opt-in: claims `CLAP_WINDOW_API_WEBVIEW` (openDAW mini-panel); else headless | Scale tests; historical UI smoke; webview path unit-covered in aura-clap; no fresh cross-platform GUI test |
+| gui | Partial | Only when editor exists; embedded Win32/Cocoa/X11, scale/resize via editor; floating windows rejected. **wasm32:** no Win32/Cocoa/X11. With `web_device_panel()` and/or `web_editor()`: claims `CLAP_WINDOW_API_WEBVIEW` (floating+embedded). Editor size from `WebEditor`; else panel. Else headless | Scale tests; webview URI split unit-covered in aura-clap; Open UI host proof is Studio Import (manual) |
 | tuning/2 (draft) | Partial | Opt-in `supports_tuning`; host tuning pool/event registry, offsets and filtering; needs a cooperating host | Implementation in [tuning.rs](crates/aura-clap/src/tuning.rs); dedicated host proof not recorded |
 | param-indication (+ compat ID) | Supported | Main-thread `on_param_mapping` / `on_param_automation`; product supplies its UI state | Callback source; dedicated host proof not recorded |
 | context-menu (+ compat ID) | Partial | Opt-in plugin action entries for parameter/global targets; no general menu-tree author model | Three context-menu builder/target tests |
@@ -77,7 +77,7 @@ host integration in this wrapper. They are **not implemented**, not implicitly p
 | Draft `gain_adjustment_metering`, `mini_curve_display`, `octave_number` | Not implemented |
 | Draft `param_hovered`, `params_origin`, `project_location`, `resource_directory` | Not implemented as plugin extensions. **wasm panel path:** host `param-hovered.update` is called on HOVER frames when the host exposes it |
 | Draft `transport_control`, `triggers`, `undo` | Not implemented |
-| Draft `webview` | **Partial (wasm32):** when `web_device_panel()` opts in — `clap.webview/3` (`get_uri`, `receive`; `get_resource` → false) + openDAW `opendaw.device-panel/1` / width feature. Desktop: not implemented. Notes: `docs/webclap.md` |
+| Draft `webview` | **Partial (wasm32):** `clap.webview/3` (`get_uri` = `web_editor` else panel; `receive`; `get_resource` → false). Device panel remains `opendaw.device-panel/1`. Desktop: not implemented. Notes: `docs/webclap.md` |
 
 Slint's internal window/event loop does not imply support for CLAP timer,
 POSIX-FD or thread-pool extensions. Host track-info/event-registry are host

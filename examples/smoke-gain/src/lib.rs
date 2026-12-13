@@ -103,6 +103,14 @@ impl PluginLogic for SmokeGain {
         })
     }
 
+    fn web_editor() -> Option<WebEditor> {
+        Some(WebEditor {
+            uri: "/editor.html",
+            width: 320,
+            height: 220,
+        })
+    }
+
     fn process(
         _state: &mut Self::DspState,
         params: &Self::Params,
@@ -197,6 +205,14 @@ mod tests {
             "bypass should copy input, got {}",
             out[0]
         );
+    }
+
+    #[test]
+    fn web_editor_is_desktop_slint_size() {
+        let editor = SmokeGain::web_editor().expect("open UI");
+        assert_eq!(editor.uri, "/editor.html");
+        assert_eq!(editor.width, 320);
+        assert_eq!(editor.height, 220);
     }
 
     #[test]
