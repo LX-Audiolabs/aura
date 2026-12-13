@@ -4,6 +4,7 @@
 //! `wasm32` when `PluginLogic::web_device_panel()` opts in.
 
 use aura_core::events::{ParamEvent, ParamEventQueue};
+use aura_core::{WebDevicePanel, WebEditor};
 use aura_params::Params;
 use aura_webclap::{HOVER_NONE, PageMessage, decode_page_message};
 use clap_sys::id::CLAP_INVALID_ID;
@@ -30,6 +31,58 @@ pub(crate) fn panel_width_at(width_at_176: u32, height: u32) -> u32 {
         return 0;
     }
     ((f64::from(height) * f64::from(width_at_176)) / f64::from(OPENDAW_PANEL_HEIGHT)).round() as u32
+}
+
+/// `clap.webview` page: editor window, else panel, else `/`.
+#[must_use]
+pub(crate) fn clap_webview_uri(
+    editor: Option<WebEditor>,
+    panel: Option<WebDevicePanel>,
+) -> &'static str {
+    editor
+        .map(|e| e.uri)
+        .or_else(|| panel.map(|p| p.uri))
+        .unwrap_or("/")
+}
+
+/// `opendaw.device-panel` page. Never the editor URI.
+#[must_use]
+pub(crate) fn device_panel_uri(panel: Option<WebDevicePanel>) -> Option<&'static str> {
+    panel.map(|p| p.uri)
+}
+
+/// Default `clap.gui` size: editor design size, else panel at 176 px high.
+#[must_use]
+pub(crate) fn web_gui_preferred_size(
+    editor: Option<WebEditor>,
+    panel: Option<WebDevicePanel>,
+) -> (u32, u32) {
+    if let Some(e) = editor {
+        (e.width.max(1), e.height.max(1))
+    } else if let Some(p) = panel {
+        (p.width_at_176.max(1), OPENDAW_PANEL_HEIGHT)
+    } else {
+        (1, 1)
+    }
+}
+
+/// openDAW Open UI is a floating webview; prefer floating when an editor exists.
+#[must_use]
+pub(crate) fn wasm_prefers_floating(editor: Option<WebEditor>) -> bool {
+    editor.is_some()
+}
+
+/// Resize aspect: editor design, else panel 176-px reference.
+#[must_use]
+pub(crate) fn web_gui_aspect(
+    editor: Option<WebEditor>,
+    panel: Option<WebDevicePanel>,
+) -> Option<(u32, u32)> {
+    if let Some(e) = editor {
+        Some((e.width.max(1), e.height.max(1)))
+    } else {
+        panel.map(|p| (p.width_at_176.max(1), OPENDAW_PANEL_HEIGHT))
+    }
 }
 
 /// Result of applying a decoded page frame to params + queue.
@@ -137,6 +190,7 @@ pub(crate) fn notify_param_hovered(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use aura_core::{WebDevicePanel, WebEditor};
     use aura_params::{ParamFlags, ParamInfo, ParamRange, ParamUnit, ParamValueKind};
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -240,6 +294,55 @@ mod tests {
         );
         assert_eq!(OPENDAW_FEATURE_DEVICE_PANEL, "opendaw:device-panel");
         assert_eq!(OPENDAW_EXT_DEVICE_PANEL, "opendaw.device-panel/1");
+    }
+
+    fn panel() -> WebDevicePanel {
+        WebDevicePanel {
+            uri: "/index.html",
+            width_at_176: 120,
+        }
+    }
+
+    fn editor() -> WebEditor {
+        WebEditor {
+            uri: "/editor.html",
+            width: 320,
+            height: 220,
+        }
+    }
+
+    #[test]
+    fn clap_webview_uri_prefers_editor_then_panel() {
+        assert_eq!(
+            clap_webview_uri(Some(editor()), Some(panel())),
+            "/editor.html"
+        );
+        assert_eq!(clap_webview_uri(None, Some(panel())), "/index.html");
+        assert_eq!(clap_webview_uri(Some(editor()), None), "/editor.html");
+        assert_eq!(clap_webview_uri(None, None), "/");
+    }
+
+    #[test]
+    fn device_panel_uri_is_panel_only() {
+        assert_eq!(device_panel_uri(Some(panel())), Some("/index.html"));
+        assert_eq!(device_panel_uri(None), None);
+    }
+
+    #[test]
+    fn web_gui_preferred_size_prefers_editor() {
+        assert_eq!(
+            web_gui_preferred_size(Some(editor()), Some(panel())),
+            (320, 220)
+        );
+        assert_eq!(web_gui_preferred_size(None, Some(panel())), (120, 176));
+        assert_eq!(web_gui_preferred_size(Some(editor()), None), (320, 220));
+        assert_eq!(web_gui_preferred_size(None, None), (1, 1));
+    }
+
+    #[test]
+    fn wasm_prefers_floating_when_editor_set() {
+        assert!(wasm_prefers_floating(Some(editor())));
+        assert!(!wasm_prefers_floating(None));
     }
 
     #[test]
