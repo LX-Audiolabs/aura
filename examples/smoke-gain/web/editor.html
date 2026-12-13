@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="en" translate="no">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Smoke Gain</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #1c1b1f; overflow: hidden; }
+    canvas { display: block; }
+  </style>
+</head>
+<body>
+  <script>
+    document.addEventListener("contextmenu", (e) => e.preventDefault());
+    document.addEventListener("dblclick", (e) => e.preventDefault());
+    document.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+  </script>
+  <script type="module">
+    import init from "./ui.js";
+    init().catch((err) => {
+      document.body.textContent = "Open UI wasm missing: " + err;
+    });
+  </script>
+</body>
+</html>

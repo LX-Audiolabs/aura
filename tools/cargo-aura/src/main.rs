@@ -1534,7 +1534,7 @@ fn pack_webclap_editor(plugin_dir: &Path, bundle: &Path, display: &str) -> Resul
     let editor_page = plugin_dir.join("web/editor.html");
     if editor_page.is_file() {
         copy_replace(&editor_page, &bundle.join("editor.html"))?;
-        for name in ["ui.wasm", "ui.js"] {
+        for name in ["ui.wasm", "ui.js", "ui_bg.wasm"] {
             let src = plugin_dir.join("web").join(name);
             if src.is_file() {
                 copy_replace(&src, &bundle.join(name))?;
@@ -3175,6 +3175,7 @@ mod tests {
         fs::write(root.join("plugin/web/editor.html"), "<html>editor</html>\n").unwrap();
         fs::write(root.join("plugin/web/ui.wasm"), b"\0asm-ui").unwrap();
         fs::write(root.join("plugin/web/ui.js"), "export {}").unwrap();
+        fs::write(root.join("plugin/web/ui_bg.wasm"), b"\0asm-bg").unwrap();
         fs::write(root.join("plugin/web/foo.bin"), b"nope").unwrap();
         fs::write(root.join("kit/panel.js"), "export const PAGE_POLL = 1;\n").unwrap();
         fs::write(root.join("kit/panel.css"), ":root{}\n").unwrap();
@@ -3200,6 +3201,7 @@ mod tests {
             fs::read_to_string(bundle.join("ui.js")).unwrap(),
             "export {}"
         );
+        assert_eq!(fs::read(bundle.join("ui_bg.wasm")).unwrap(), b"\0asm-bg");
         assert!(
             !bundle.join("foo.bin").exists(),
             "must not copy random web extras"

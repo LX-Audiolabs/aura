@@ -21,6 +21,7 @@ members = [
     "tools/aura-preview",
     "tools/aura-docs",
     "examples/smoke-gain",
+    "examples/smoke-gain/web-ui",
     "examples/smoke-midi-fx",
     "examples/smoke-sidechain",
     "examples/smoke-aux",
