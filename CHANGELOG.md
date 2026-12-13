@@ -7,28 +7,7 @@ Versioning: [SemVer](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- **WebCLAP author path:** `cargo aura new|init|add --web` (alias `--webclap`)
-  scaffolds a wasm-ready plugin:
-  - smoke-shaped Cargo (`clap` default; Slint / `lx-aura-editor` optional behind
-    `backend-wgpu` / `backend-gl`)
-  - `build.rs` calls `aura_build::emit_webclap_link_args()`
-  - `web_device_panel()` + `web/index.html` (kit panel, `width_at_176` **70**;
-    analyzer **120** for Trim + Peak columns)
-  - analyzer: Trim interactive; Peak L/R display-only (POLL readouts)
-- Docs: `docs/webclap.md` author steps; README / CLAP-GUIDE pointer.
-- **WebCLAP kit widgets:** `AuraPanel` choice / choiceRow / parameter row /
-  bool-toggle / meter (openDAW-shaped). smoke-gain: Bypass (`IS_BYPASS`, dry
-  through) + Peak meter (−60..0 dB → 0..1), panel width 120.
-
-### Changed
-
-- `cargo aura install --web` **fails** when `web_device_panel` appears in
-  `src/lib.rs` / `lib.rs` and `web/index.html` is missing (no stub). Headless
-  crates without that substring still get the stub pack.
-
-## [0.18.0] - 2026-12-12
+## [0.18.0] - 2026-12-13
 
 ### Migration from 0.17.2
 
@@ -60,7 +39,20 @@ Versioning: [SemVer](https://semver.org/).
     `u8 type, u8 count, (u32 id + f64 plain)*`. Hover reports host
     `param-hovered` when present. `get_resource` returns false.
   - `cargo aura install --web` packs `web/index.html` + kit when present;
-    else headless stub. Smokes: gain width 70, synth width 120.
+    else headless stub. Smokes: gain width 120 (Gain + Bypass + Peak), synth
+    width 120.
+- **WebCLAP author path:** `cargo aura new|init|add --web` (alias `--webclap`)
+  scaffolds a wasm-ready plugin:
+  - smoke-shaped Cargo (`clap` default; Slint / `lx-aura-editor` optional behind
+    `backend-wgpu` / `backend-gl`)
+  - `build.rs` calls `aura_build::emit_webclap_link_args()`
+  - `web_device_panel()` + `web/index.html` (kit panel, `width_at_176` **70**;
+    analyzer **120** for Trim + Peak columns)
+  - analyzer: Trim interactive; Peak L/R display-only (POLL readouts)
+- Docs: `docs/webclap.md` author steps; README / CLAP-GUIDE pointer.
+- **WebCLAP kit widgets:** `AuraPanel` choice / choiceRow / parameter row /
+  bool-toggle / meter (openDAW-shaped). smoke-gain: Bypass (`IS_BYPASS`, dry
+  through) + Peak meter (−60..0 dB → 0..1).
 
 ### Changed
 
@@ -68,6 +60,9 @@ Versioning: [SemVer](https://semver.org/).
   `wasm32` (no host FS). Use factory presets or `load_state_with_context`.
 - CLAP GUI does not claim Win32/Cocoa/X11 on `wasm32`. With
   `web_device_panel()` opt-in it claims webview instead; otherwise headless.
+- `cargo aura install --web` **fails** when `web_device_panel` appears in
+  `src/lib.rs` / `lib.rs` and `web/index.html` is missing (no stub). Headless
+  crates without that substring still get the stub pack.
 - Cargo 1.95 workspace lints: drop unused `lx-aura-test` from
   `[workspace.dependencies]` (crate stays a member; scaffold still path-deps it),
   drop unused `workspace.package.description`, inherit `[workspace.lints]` in the
