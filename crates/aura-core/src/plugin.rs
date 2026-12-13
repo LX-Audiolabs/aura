@@ -52,6 +52,16 @@ pub struct WebDevicePanel {
     pub width_at_176: u32,
 }
 
+/// Opt-in `WebCLAP` Open UI (editor webview) descriptor.
+///
+/// `uri` is the editor document path inside the packed web root (typically
+/// `"/editor.html"`). `width`/`height` are the design size in CSS pixels.
+pub struct WebEditor {
+    pub uri: &'static str,
+    pub width: u32,
+    pub height: u32,
+}
+
 /// What plugin authors implement for realtime DSP + optional GUI factory.
 ///
 /// Format wrappers (CLAP/VST3/LV2) call these methods.
@@ -264,6 +274,15 @@ pub trait PluginLogic: 'static {
     fn web_device_panel() -> Option<WebDevicePanel> {
         None
     }
+
+    /// Opt into a `WebCLAP` Open UI editor page. Default: none.
+    ///
+    /// Independent of [`Self::editor`] (desktop Slint) and of
+    /// [`Self::web_device_panel`] (176 px lane).
+    #[must_use]
+    fn web_editor() -> Option<WebEditor> {
+        None
+    }
 }
 
 #[cfg(test)]
@@ -341,10 +360,55 @@ mod tests {
         }
     }
 
+    struct EditorPlugin;
+
+    impl PluginLogic for EditorPlugin {
+        type Params = EmptyParams;
+        type DspState = ();
+
+        fn info() -> PluginInfo {
+            PluginInfo::new("Editor", "LX", "0.1.0", "editor")
+        }
+
+        fn init(_params: &Self::Params, _sample_rate: f64) -> Self::DspState {}
+
+        fn reset(_state: &mut Self::DspState, _params: &Self::Params, _config: &AudioConfig) {}
+
+        fn process(
+            _state: &mut Self::DspState,
+            _params: &Self::Params,
+            _buffer: &mut AudioBuffer<'_, f32>,
+            _context: &mut ProcessContext,
+        ) -> ProcessStatus {
+            ProcessStatus::Continue
+        }
+
+        fn web_editor() -> Option<WebEditor> {
+            Some(WebEditor {
+                uri: "/editor.html",
+                width: 320,
+                height: 220,
+            })
+        }
+    }
+
     #[test]
     fn web_device_panel_opt_in_exposes_uri_and_width() {
         let panel = PanelPlugin::web_device_panel().expect("opt-in panel");
         assert_eq!(panel.uri, "/index.html");
         assert_eq!(panel.width_at_176, 70);
+    }
+
+    #[test]
+    fn web_editor_default_is_none() {
+        assert!(PanelPlugin::web_editor().is_none());
+    }
+
+    #[test]
+    fn web_editor_opt_in_exposes_uri_and_size() {
+        let editor = EditorPlugin::web_editor().expect("opt-in editor");
+        assert_eq!(editor.uri, "/editor.html");
+        assert_eq!(editor.width, 320);
+        assert_eq!(editor.height, 220);
     }
 }

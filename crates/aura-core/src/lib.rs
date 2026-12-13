@@ -41,7 +41,7 @@ pub use note_events::{
 };
 pub use note_voices::{NoteVoice, NoteVoiceTable};
 pub use plugin::{
-    ContextMenuEntry, NoteNameEntry, PluginLogic, RemoteControlsPage, WebDevicePanel,
+    ContextMenuEntry, NoteNameEntry, PluginLogic, RemoteControlsPage, WebDevicePanel, WebEditor,
 };
 pub use preset::{FactoryPreset, FactoryPresetState, apply_factory_preset, load_preset_file};
 pub use process::{ProcessContext, ProcessStatus};
